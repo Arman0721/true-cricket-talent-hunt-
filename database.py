@@ -28,10 +28,16 @@ def _start():
    return
   time.sleep(.5)
  raise RuntimeError('PostgreSQL did not become ready')
+url=os.getenv('DATABASE_URL','')
 def connect():
+ # Pooled hosted Postgres (pgbouncer) cannot reuse server-side prepared statements.
+ if url:return psycopg.connect(url,row_factory=dict_row,connect_timeout=10,prepare_threshold=None)
  return psycopg.connect(host=str(folder),user='cricket',dbname='postgres',row_factory=dict_row,connect_timeout=4)
 class DB:
  def __init__(self):
+  if url:
+   self.conn=connect()
+   return
   try:self.conn=connect()
   except psycopg.OperationalError:
    start()
@@ -50,8 +56,11 @@ def uid(conn):
    return candidate
  raise RuntimeError('Unable to reserve a registration ID')
 def init(initial_settings):
- start()
+ if not url:start()
  with DB().conn as db:
+  db.execute("""create table if not exists sessions(token text primary key,expires double precision not null);
+  create table if not exists login_attempts(ip text not null,at double precision not null);
+  create index if not exists login_attempts_ip on login_attempts(ip,at);""")
   db.execute("""create table if not exists settings(id integer primary key,config text,salt text,secret text);
   create table if not exists media(name text primary key,kind text,data bytea);
   create table if not exists registrations(id bigserial primary key,player text unique not null,name text,phone text,email text,state text,trials text,role text,fee integer,status text default 'New',created timestamp default current_timestamp,payment text default 'Unpaid',utr text,note text default '',verified timestamp,archived boolean default false,payee text default '');
@@ -89,6 +98,7 @@ def init(initial_settings):
     db.execute('insert into settings values(1,%s,%s,%s)',initial_settings())
 
 def backup():
+ if url:return
  from datetime import datetime,timezone
  directory=folder.parent/(folder.name+'-backups')
  directory.mkdir(mode=0o700,exist_ok=True)

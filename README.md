@@ -7,7 +7,7 @@ The Python application serves the public website, trial registration, payment st
 Use a Linux x86-64 machine, Python 3.12 and an ordinary non-root account. Keep the checkout in a short path for PostgreSQL's Unix socket. Run the commands from the repository root.
 
 ```sh
-python -m pip install --target vendor -r requirements.txt
+python -m pip install --target vendor -r requirements-local.txt
 python server.py
 ```
 

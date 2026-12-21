@@ -1,0 +1,8 @@
+.pg*
+*.startup.lock
+vendor/
+__pycache__/
+.venv/
+*.dump
+*.log
+.env*

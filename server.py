@@ -28,9 +28,15 @@ def initial_settings():
  config['merchant']=merchant.copy()
  return json.dumps(config),salt,digest(password,salt)
 init(initial_settings)
-sessions={}
-attempts={}
 lock=threading.RLock()
+# Sessions and login throttling live in the database so they hold across serverless instances.
+def token_key(token):
+ return hashlib.sha256(token.encode()).hexdigest()
+def signed_in(db,token):
+ return bool(token) and db.execute('select 1 from sessions where token=? and expires>?',(token_key(token),time.time())).fetchone() is not None
+def client_ip(site):
+ forwarded=site.headers.get('X-Forwarded-For','') if os.getenv('VERCEL') else ''
+ return forwarded.split(',')[0].strip() or site.client_address[0]
 def check(test):
  if not test: raise ValueError
 def fields(html):
@@ -85,7 +91,7 @@ def validate(c):
   for v in changes.values():check(isinstance(v,str) and len(v)<=3000)
  build.render(c)
 class Site(SimpleHTTPRequestHandler):
- def __init__(self,*a,**kw):super().__init__(*a,directory='public',**kw)
+ def __init__(self,*a,**kw):super().__init__(*a,directory='static',**kw)
  def end_headers(self):
   self.send_header('Cache-Control','no-store')
   self.send_header('Referrer-Policy','no-referrer')
@@ -129,7 +135,7 @@ class Site(SimpleHTTPRequestHandler):
       if path=='/logo.svg' and (not img or hashlib.sha256(img['data']).hexdigest()==Path('brand.sha256').read_text().strip()):
        return self.reply(Path('brand.webp').read_bytes(),kind='image/webp')
       if img:return self.reply(img['data'],kind=img['kind'])
-      if path[1:] in assets(c) and not Path('public'+path).exists():return self.reply(Path('public/hero.webp').read_bytes(),kind='image/webp')
+      if path[1:] in assets(c) and not Path('static'+path).exists():return self.reply(Path('static/hero.webp').read_bytes(),kind='image/webp')
       return super().do_GET()
      if not path.startswith('/api/'):
       key=path.removesuffix('index.html').rstrip('/')+'/'
@@ -142,7 +148,7 @@ class Site(SimpleHTTPRequestHandler):
     token=jar['tcth'].value if 'tcth' in jar else ''
     if post and path in ('/register','/api/add-player'):
      manual=path=='/api/add-player'
-     if manual and sessions.get(token,0)<time.time():return self.reply(dict(error='Please sign in.'),401)
+     if manual and not signed_in(db,token):return self.reply(dict(error='Please sign in.'),401)
      if not manual and not c['info']['registration']:return self.reply(dict(error='Registrations are currently closed.'),409)
      name,phone,email,state,role=[d[k].strip() for k in ('name','phone','email','state','role')]
      trials=d['trials']
@@ -163,18 +169,19 @@ class Site(SimpleHTTPRequestHandler):
      return self.reply(dict(player=pid))
     now=time.time()
     if post and path=='/api/login':
-     for key,expiry in list(sessions.items()):
-      if expiry<=now:sessions.pop(key,None)
-     ip=self.client_address[0]
-     attempts[ip]=[t for t in attempts.get(ip,[]) if now-t<60]
-     if len(attempts[ip])>=8:return self.reply(dict(error='Try again in one minute.'),429)
+     db.execute('delete from sessions where expires<=?',(now,))
+     db.execute('delete from login_attempts where at<=?',(now-60,))
+     ip=client_ip(self)
+     if db.execute('select count(*) as n from login_attempts where ip=?',(ip,)).fetchone()['n']>=8:return self.reply(dict(error='Try again in one minute.'),429)
      if d['user']!='admin123' or not secrets.compare_digest(digest(d['password'],row['salt']),row['secret']):
-      attempts[ip].append(now)
+      db.execute('insert into login_attempts values(?,?)',(ip,now))
+      db.commit()
       return self.reply(dict(error='Incorrect login.'),401)
      token=secrets.token_urlsafe(32)
-     sessions[token]=now+28800
+     db.execute('insert into sessions values(?,?)',(token_key(token),now+28800))
+     db.commit()
      return self.reply({},cookie=token)
-    if sessions.get(token,0)<now:return self.reply(dict(error='Please sign in.'),401)
+    if not signed_in(db,token):return self.reply(dict(error='Please sign in.'),401)
     if not post and path in ('/api/dashboard','/api/revision'):
      rev=db.execute('select coalesce(max(id),0) as rev from history').fetchone()['rev']
      if path=='/api/revision':return self.reply(dict(rev=rev,version=c['version']))
@@ -185,13 +192,14 @@ class Site(SimpleHTTPRequestHandler):
     check(post)
     if path=='/api/result-file':return self.reply(dict(rows=results.parse(d)))
     if path=='/api/logout':
-     sessions.pop(token,None)
+     db.execute('delete from sessions where token=?',(token_key(token),))
+     db.commit()
      return self.reply({},cookie='')
     if path=='/api/password':
      check(len(d['password'])>=10 and secrets.compare_digest(digest(d['current'],row['salt']),row['secret']))
      salt=secrets.token_hex(16)
      db.execute('update settings set salt=?,secret=?',(salt,digest(d['password'],salt)))
-     sessions.clear()
+     db.execute('delete from sessions')
     elif path in ('/api/player','/api/verify','/api/archive','/api/edit','/api/manual-payment','/api/ground'):
      manage(db,path,d,c,check)
     elif path=='/api/delete':
@@ -241,6 +249,7 @@ class Site(SimpleHTTPRequestHandler):
     self.reply(dict(ok=True))
   except cms.Invalid as error:self.reply(dict(error=str(error)),400)
   except (ValueError,TypeError,KeyError,AttributeError,IndexError):self.reply(dict(error='Check your details and try again.'),400)
+handler=Site
 if __name__=='__main__':
  from database import periodic_backup
  threading.Thread(target=periodic_backup,daemon=True).start()

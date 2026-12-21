@@ -61,7 +61,7 @@ def render(config):
   return escape(' · '.join(x for x in [t['date'],t['venue']] if x) or 'To be announced')
  def picture(c):
   name=c.lower().replace(" ","-")
-  return name if Path('public/'+name+'.webp').exists() or name in config['images'] else 'hero'
+  return name if Path('static/'+name+'.webp').exists() or name in config['images'] else 'hero'
  dialogs=Path('form.html').read_text()+source[source.index('<dialog id="viewer"'):]
  brand='<a class="brand" href="/"><img src="/logo.svg" alt="True Cricket Talent Hunt"></a>'
  nav={'':'Home','about':'About Us','trials':'City Trials','selection':'Selection Process','gallery':'Gallery','policies':'Policies','status':'Player Status &amp; Profile'}
