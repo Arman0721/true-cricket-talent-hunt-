@@ -14,6 +14,12 @@ Without database configuration, the public pages display the bundled site with r
 
 Run `python vercel_test.py` after installing local requirements to check the handler with temporary test data and no external services.
 
+### Neon connection checks
+
+If login is unavailable, check the production project that serves your domain. Under Storage, confirm that its Neon integration applies to Production. In Environment Variables verify that the project receives a database URL, then redeploy the latest commit. Admin login shows a persistent setup message and a retry button. A sign-in prompt on the dashboard API (HTTP 401 without a session) means database initialization completed.
+
+Use `DATABASE_URL` as the preferred setting. Other supported settings include `POSTGRES_URL`, `DATABASE_URL_UNPOOLED`, `POSTGRES_URL_NON_POOLING`, Neon or Storage prefixed URLs and complete `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` sets. Set only credentials for the target database. Updating a different Vercel project or a preview environment does not change Production.
+
 ## Run a clean checkout
 
 Use a Linux x86-64 machine, Python 3.12 and an ordinary non-root account. Keep the checkout in a short path for PostgreSQL's Unix socket. Run the commands from the repository root.

@@ -13,12 +13,23 @@ from smoke_test import check_site
 
 
 def run():
-    for key in ("DATABASE_URL", "POSTGRES_URL", "TCTH_ADMIN_PASSWORD", "DB_FILE", "VERCEL"):
-        os.environ.pop(key, None)
+    for key in tuple(os.environ):
+        if key.endswith(("DATABASE_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL", "POSTGRES_URL_NON_POOLING")) or key in ("PGHOST", "POSTGRES_HOST", "NEON_URL", "TCTH_ADMIN_PASSWORD", "DB_FILE", "VERCEL"):
+            os.environ.pop(key, None)
     root = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix=".pgtest-", dir=root) as work:
         os.environ["PG_WORK"] = str(Path(work) / "db")
         import database
+        import neon_config
+        from psycopg.conninfo import conninfo_to_dict
+        test_url = "postgresql://example:sample@host.neon.tech/dummy?channel_binding=require"
+        for key in neon_config.URL_KEYS:
+            dsn = neon_config.connection_string({key: test_url})
+            fields = conninfo_to_dict(neon_config.validated_dsn(dsn))
+            assert fields["sslmode"] == "require" and fields["channel_binding"] == "require"
+        for keys in neon_config.FIELDS.values():
+            parts = dict(zip(keys, ["host.neon.tech", "dummy", "example", "a/b & c", "5432"]))
+            assert conninfo_to_dict(neon_config.connection_string(parts))["password"] == "a/b & c"
         os.environ["VERCEL"] = "1"
         import server
         assert not database.folder.exists()
@@ -55,6 +66,12 @@ def run():
                 database.start()
                 os.environ["VERCEL"] = "1"
                 database.dsn = f"host={database.folder} user=cricket dbname=postgres"
+                try:
+                    client.open(base + "/api/dashboard")
+                except HTTPError as error:
+                    assert error.code == 503 and b"TCTH_ADMIN_PASSWORD" in error.read()
+                else:
+                    raise AssertionError("The first setup needs a private password")
                 password = secrets.token_urlsafe(24)
                 os.environ["TCTH_ADMIN_PASSWORD"] = password
                 check_site(base, password)

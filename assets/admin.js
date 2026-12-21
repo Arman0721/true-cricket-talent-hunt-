@@ -49,12 +49,26 @@ function signout(){
  $('#showPass').textContent='Show'
  toggleMenu(false);dirty=false;tab=0;selectedCity=''
 }
+function connectionIssue(message=''){
+ $('#loginIssue').hidden=!message
+ $('#connectionMessage').textContent=message
+ $('#login button[type=submit]').disabled=!!message
+}
+$('#retryConnection').onclick=async e=>{
+ const retry=e.currentTarget
+ retry.disabled=true
+ try{await load()}finally{retry.disabled=false}
+}
 async function request(path,body){
  const res=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
- const result=await res.json()
+ const result=await res.json().catch(()=>{throw Error('Unexpected server response. Please retry.')})
+ if(path==='dashboard'||path==='login'){
+  if(res.status===503&&!data)connectionIssue(result.error)
+  else if(res.ok||res.status===401)connectionIssue()
+ }
  if(!res.ok){
   if(res.status===401&&path!=='login')signout()
-  throw Error(result.error)
+  throw Object.assign(Error(result.error),{status:res.status})
  }
  if(body)updates?.postMessage('update')
  return result
@@ -64,7 +78,11 @@ async function load(quiet=false){
  if(busy&&quiet===true)return
  busy=true
  let result
- try{result=await request('dashboard')}catch(e){if(e.message!=='Please sign in.'){toast(e.message);if(!data)signout()}return}finally{busy=false}
+ try{result=await request('dashboard')}catch(e){
+  if(!data&&e.status!==401){signout();connectionIssue(e.message)}
+  else if(e.status!==401)toast(e.message)
+  return
+ }finally{busy=false}
  if(quiet===true&&(dirty||$('#record').open||!data))return
  const logoChanged=c&&c.version!==result.config.version
  const saved=$('#filter')&&[1,2,8].includes(tab)?[$('#filter').value,$('#filterPay').value,$('.scroll').scrollLeft,document.activeElement===$('#filter'),$('#filter').selectionStart]:null
@@ -106,7 +124,9 @@ $('#login form').onsubmit=async e=>{
  try{
  await request('login',Object.fromEntries(new FormData(e.target)))
  e.target.reset();await load()
- }finally{btn.disabled=false}
+ }catch(error){
+  if(error.status!==503)toast(error.message)
+ }finally{btn.disabled=!$('#loginIssue').hidden}
 }
 $('#logout').onclick=async()=>{await request('logout',{});signout()}
 const groups=[['Operations',[0,1,2,16,15,5]],['Website',[11,6,12,7,14,13]],['Settings',[4,3,8,9,10]]]

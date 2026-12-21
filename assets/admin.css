@@ -377,3 +377,7 @@ div[role=status]{position:fixed;bottom:22px;right:20px;color:white;padding:18px;
 #record .paymentInfo{line-height:1.8}
 #record .recordSummary small{font-size:13px}
 #record .addPayment small{display:block;font-weight:500;margin-top:5px}
+
+#loginIssue{padding:14px 16px;border:1px solid #ffcf4755;border-radius:10px;background:#ffcf470c;color:#eee;font-size:14px;line-height:1.5;margin-bottom:18px;overflow-wrap:anywhere}
+#loginIssue strong{display:block;color:var(--gold);margin-bottom:4px}
+#loginIssue button{font-size:12px;min-height:36px;margin-top:10px}

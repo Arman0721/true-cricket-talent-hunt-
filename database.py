@@ -6,14 +6,13 @@ import psycopg
 from psycopg.rows import dict_row
 folder=Path(os.getenv('PG_WORK',str(root/'.pg'))).resolve()
 binpath=root/'vendor/pgserver/pginstall/bin'
-dsn=os.environ.get('DATABASE_URL') or os.environ.get('POSTGRES_URL')
-class SetupRequired(Exception):
- pass
+from neon_config import connection_string,validated_dsn,SetupRequired,MISSING
+dsn=connection_string(os.environ)
 
 def start():
  if dsn:return
  if os.environ.get('VERCEL'):
-  raise SetupRequired('Connect PostgreSQL to enable registration and admin access.')
+  raise SetupRequired(MISSING)
  with open(str(folder)+'.startup.lock','a') as gate:
   fcntl.flock(gate,fcntl.LOCK_EX)
   _start()
@@ -38,7 +37,7 @@ def _start():
 def connect():
  if dsn:
   # Transaction poolers can switch connections between requests.
-  return psycopg.connect(dsn,row_factory=dict_row,connect_timeout=6,prepare_threshold=None)
+  return psycopg.connect(validated_dsn(dsn),row_factory=dict_row,connect_timeout=12,prepare_threshold=None)
  return psycopg.connect(host=str(folder),user='cricket',dbname='postgres',row_factory=dict_row,connect_timeout=4)
 class DB:
  def __init__(self):
@@ -66,8 +65,10 @@ def init(initial_settings):
   if dsn:
    # Serialize first setup across cold starts and skip repeated DDL on warm schemas.
    db.execute("select pg_advisory_xact_lock(736901126)")
-   if db.execute("select to_regclass('tcth_admin_sessions') as ready").fetchone()['ready']:
-    return
+   tables=('tcth_admin_sessions','registrations','issued_ids','media','settings','history')
+   if db.execute('select bool_and(to_regclass(name) is not null) as ready from unnest(%s::text[]) t(name)',(list(tables),)).fetchone()['ready']:
+    if db.execute('select 1 from settings limit 1').fetchone():
+     return
   db.execute("""create table if not exists tcth_admin_sessions(
    token_hash text primary key, expires_at timestamptz not null);
   create table if not exists settings(id integer primary key,config text,salt text,secret text);

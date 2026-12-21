@@ -22,7 +22,7 @@ def initial_settings():
   password=getpass('Create admin password (12+ characters): ')
   if password!=getpass('Repeat password: '):raise RuntimeError('Passwords did not match.')
  if len(password)<12:
-  raise database.SetupRequired('Set TCTH_ADMIN_PASSWORD to at least 12 characters for the first run.')
+  raise database.SetupRequired('Set TCTH_ADMIN_PASSWORD in Vercel to at least 12 characters for initial setup, then redeploy.')
  salt=secrets.token_hex(16)
  config=json.loads(Path('site.json').read_text(encoding='utf-8'))
  config['merchant']=merchant.copy()
@@ -139,6 +139,8 @@ class Site(SimpleHTTPRequestHandler):
  def unavailable(self,post,path,message):
   # Never write registrations or credentials to an ephemeral filesystem.
   if post or path.startswith('/api/') or path=='/options':
+   if path not in ('/api/login','/api/dashboard'):
+    message='Player services are temporarily unavailable. Please try again later.'
    return self.reply(dict(error=message),503)
   c=json.loads(Path('site.json').read_text(encoding='utf-8'))
   c['merchant']=merchant.copy()
@@ -161,7 +163,7 @@ class Site(SimpleHTTPRequestHandler):
     d=json.loads(self.rfile.read(size))
     check(isinstance(d,dict))
    if isinstance(self,handler) and not database.dsn:
-    raise database.SetupRequired('Connect PostgreSQL to enable registration and admin access.')
+    raise database.SetupRequired(database.MISSING)
    ensure_ready()
    with lock,closing(DB()) as db,db:
     # Guard read-modify-write operations across separate function instances.
@@ -278,8 +280,14 @@ class Site(SimpleHTTPRequestHandler):
     self.reply(dict(ok=True))
   except database.SetupRequired as error:
    return self.unavailable(post,path,str(error))
+  except database.psycopg.errors.InsufficientPrivilege:
+   return self.unavailable(post,path,'Check that the PostgreSQL role can create and update the site tables.')
   except database.psycopg.OperationalError:
-   return self.unavailable(post,path,'Database unavailable. Please try again later.')
+   return self.unavailable(post,path,'Cannot connect to PostgreSQL. Check the Neon endpoint and credentials, then retry.')
+  except database.psycopg.Error as error:
+   # Log the class and SQLSTATE only. Driver messages can contain private data.
+   print('Database error',type(error).__name__,error.sqlstate,flush=True)
+   return self.unavailable(post,path,'Database request failed. Check the database schema and Vercel logs.')
   except cms.Invalid as error:self.reply(dict(error=str(error)),400)
   except (ValueError,TypeError,KeyError,AttributeError,IndexError):self.reply(dict(error='Check your details and try again.'),400)
 

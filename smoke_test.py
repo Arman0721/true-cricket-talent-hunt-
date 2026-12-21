@@ -14,8 +14,9 @@ def run():
     root = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix=".pgtest-", dir=root) as work:
         os.environ["PG_WORK"] = str(Path(work) / "db")
-        for key in ("DATABASE_URL", "POSTGRES_URL", "DB_FILE", "VERCEL"):
-            os.environ.pop(key, None)
+        for key in tuple(os.environ):
+            if key.endswith(("DATABASE_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL", "POSTGRES_URL_NON_POOLING")) or key in ("PGHOST", "POSTGRES_HOST", "NEON_URL", "DB_FILE", "VERCEL"):
+                os.environ.pop(key, None)
         password = secrets.token_urlsafe(24)
         os.environ["TCTH_ADMIN_PASSWORD"] = password
         import database
