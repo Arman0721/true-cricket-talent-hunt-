@@ -1,13 +1,25 @@
 # True Cricket Talent Hunt
 
-The Python application serves the public website, trial registration, payment status, results and the administration panel. It uses a private local PostgreSQL instance. GitHub Pages cannot run the Python server.
+The Python application serves the public website, trial registration, payment status, results and the administration panel. It supports managed PostgreSQL on Vercel and a local PostgreSQL instance for development. GitHub Pages cannot run the Python server.
+
+## Deploy on Vercel
+
+1. Import the repository root with Python auto-detection. Leave the build command and output directory at their defaults. Vercel loads the top-level `handler` class from `server.py`. The images, styles and scripts are in `assets/` so the handler can serve CMS overrides at the same URLs.
+2. Connect a dedicated PostgreSQL database through Vercel Storage (for example Neon). In Settings → Environment Variables, set `DATABASE_URL` or `POSTGRES_URL` to its provider-supplied connection string with TLS. Prefer a pooled URL. The role needs permission to create and update tables. Keep production data separate from preview deployments.
+3. Set `TCTH_ADMIN_PASSWORD` to a unique secret of at least 12 characters for the first start. Use the production environment for production secrets. Keep credentials out of Git. Redeploy after setting the variables.
+4. Visit `/` to initialize the database, then log in at `/admin/` as `admin123`. Set up UPI receiving details before accepting payments. Check the registration form, `/status/` and the admin dashboard. Once initialized, changing the environment value does not reset the password. Use the admin password screen.
+5. Configure backups at the PostgreSQL provider. A Git push deploys code only. Existing registrations, uploaded media and private settings require a separate secure migration if moving databases.
+
+Without database configuration, the public pages display the bundled site with registration disabled. Admin sign-in, player queries and writes require a working PostgreSQL connection. Requests that exceed Vercel's function payload limit may be rejected before reaching the app. Reduce image or spreadsheet sizes if uploads fail.
+
+Run `python vercel_test.py` after installing local requirements to check the handler with temporary test data and no external services.
 
 ## Run a clean checkout
 
 Use a Linux x86-64 machine, Python 3.12 and an ordinary non-root account. Keep the checkout in a short path for PostgreSQL's Unix socket. Run the commands from the repository root.
 
 ```sh
-python -m pip install --target vendor -r requirements.txt
+python -m pip install --target vendor -r requirements-local.txt
 python server.py
 ```
 
@@ -17,7 +29,7 @@ Open http://localhost:3000/ for the site, /status/ for players and /admin/ for a
 
 A fresh database loads public site content from site.json. Later CMS edits live in PostgreSQL. No player records, private payment settings or credentials are included. Configure your receiving account in UPI settings and verify it before enabling checkout. The optional DB_FILE variable is for a trusted legacy SQLite import into a new installation only. Leave it unset for normal use.
 
-## Operations
+## Local operations
 
 The PostgreSQL data directory is .pg. Keep its permissions at 0700. The original players.sqlite is a migration source only. Do not overwrite or delete .pg to reset the app. The server checks for a missing daily UTC backup on startup and hourly while running. The newest 14 custom format dumps are retained in .pg-backups on the same machine. Use pg_restore into a separate database to test recovery. Arrange offsite backup and a managed production database before public deployment.
 

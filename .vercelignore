@@ -1,0 +1,9 @@
+vendor/
+.pg*
+*.sqlite*
+*.dump
+.env*
+__pycache__/
+smoke_test.py
+requirements-local.txt
+vercel_test.py

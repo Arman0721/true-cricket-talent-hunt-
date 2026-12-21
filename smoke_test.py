@@ -14,7 +14,8 @@ def run():
     root = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix=".pgtest-", dir=root) as work:
         os.environ["PG_WORK"] = str(Path(work) / "db")
-        os.environ.pop("DB_FILE", None)
+        for key in ("DATABASE_URL", "POSTGRES_URL", "DB_FILE", "VERCEL"):
+            os.environ.pop(key, None)
         password = secrets.token_urlsafe(24)
         os.environ["TCTH_ADMIN_PASSWORD"] = password
         import database

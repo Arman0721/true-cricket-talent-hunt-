@@ -16,21 +16,36 @@ from database import DB,init,uid
 from payments import TOKEN,account,merchant,manage,record_payment,audit,player_request,profile,quick_status
 import cms,results
 def initial_settings():
- password=os.environ.pop('TCTH_ADMIN_PASSWORD','')
- if not password and os.isatty(0):
+ password=os.environ.get('TCTH_ADMIN_PASSWORD','')
+ if not password and not database.dsn and os.isatty(0):
   from getpass import getpass
   password=getpass('Create admin password (12+ characters): ')
   if password!=getpass('Repeat password: '):raise RuntimeError('Passwords did not match.')
  if len(password)<12:
-  raise RuntimeError('Set TCTH_ADMIN_PASSWORD to at least 12 characters for the first run.')
+  raise database.SetupRequired('Set TCTH_ADMIN_PASSWORD to at least 12 characters for the first run.')
  salt=secrets.token_hex(16)
  config=json.loads(Path('site.json').read_text(encoding='utf-8'))
  config['merchant']=merchant.copy()
  return json.dumps(config),salt,digest(password,salt)
-init(initial_settings)
-sessions={}
 attempts={}
 lock=threading.RLock()
+ready=False
+
+def ensure_ready():
+ global ready
+ with lock:
+  if not ready:
+   init(initial_settings)
+   ready=True
+
+def session_hash(token):
+ return hashlib.sha256(token.encode()).hexdigest()
+
+def authenticated(db,token):
+ return bool(token and db.execute(
+  'select 1 from tcth_admin_sessions where token_hash=? and expires_at>now()',
+  (session_hash(token),)).fetchone())
+
 def check(test):
  if not test: raise ValueError
 def fields(html):
@@ -85,7 +100,7 @@ def validate(c):
   for v in changes.values():check(isinstance(v,str) and len(v)<=3000)
  build.render(c)
 class Site(SimpleHTTPRequestHandler):
- def __init__(self,*a,**kw):super().__init__(*a,directory='public',**kw)
+ def __init__(self,*a,**kw):super().__init__(*a,directory='assets',**kw)
  def end_headers(self):
   self.send_header('Cache-Control','no-store')
   self.send_header('Referrer-Policy','no-referrer')
@@ -99,13 +114,45 @@ class Site(SimpleHTTPRequestHandler):
   self.send_header('Content-Length',str(len(data)))
   if cookie is not None:self.send_header('Set-Cookie','tcth='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+('28800' if cookie else '0')+('; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''))
   self.end_headers()
-  self.wfile.write(data)
- def do_HEAD(self):self.send_error(405)
- def do_GET(self):self.handle_request(False)
- def do_POST(self):self.handle_request(True)
- def handle_request(self,post):
+  if self.command!='HEAD':self.wfile.write(data)
+ def do_HEAD(self):self.dispatch(False)
+ def do_GET(self):self.dispatch(False)
+ def do_POST(self):self.dispatch(True)
+ def public_page(self,path,c,db):
+  if path=='/revision':return self.reply({'version':c['version']})
+  if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN))
+  if path in ('/admin','/admin/'):return self.reply(Path('admin.html').read_bytes(),kind='text/html;charset=utf-8')
+  if re.fullmatch('/[a-zA-Z0-9-]+[.](webp|svg|js|css|ttf|txt)',path):
+   img=db.execute('select * from media where name=?',(path[1:],)).fetchone() if db else None
+   # Use the light display copy only for the matching upload. Keep the original in media.
+   if path=='/logo.svg' and (not img or hashlib.sha256(img['data']).hexdigest()==Path('brand.sha256').read_text().strip()):
+    return self.reply(Path('brand.webp').read_bytes(),kind='image/webp')
+   if img:return self.reply(img['data'],kind=img['kind'])
+   if path[1:] in assets(c) and not Path('assets'+path).exists():return self.reply(Path('assets/hero.webp').read_bytes(),kind='image/webp')
+   return super().do_HEAD() if self.command=='HEAD' else super().do_GET()
+  if not path.startswith('/api/'):
+   key=path.removesuffix('index.html').rstrip('/')+'/'
+   html=build.render(c).get(key)
+   if html:return self.reply(edited(html,c['edits'].get(key,{})),kind='text/html;charset=utf-8')
+   return self.send_error(404)
+
+ def unavailable(self,post,path,message):
+  # Never write registrations or credentials to an ephemeral filesystem.
+  if post or path.startswith('/api/') or path=='/options':
+   return self.reply(dict(error=message),503)
+  c=json.loads(Path('site.json').read_text(encoding='utf-8'))
+  c['merchant']=merchant.copy()
+  prepare(c)
+  c['info'].update(registration=False,notice='Registration and player services are temporarily unavailable.')
+  c['version']=0
+  return self.public_page(path,c,None)
+
+ def dispatch(self,post):
   try:
    path=urlsplit(self.path).path
+   if os.environ.get('VERCEL'):
+    ip=self.headers.get('x-vercel-forwarded-for','').split(',')[0].strip()
+    if ip:self.client_address=(ip,self.client_address[1])
    d={}
    if post:
     check(self.headers.get_content_type()=='application/json' and self.headers.get('Sec-Fetch-Site')!='cross-site')
@@ -113,36 +160,25 @@ class Site(SimpleHTTPRequestHandler):
     check(0<size<(18000000 if path in ('/api/config','/api/merchant') else 4500000 if path in ('/api/image','/api/result-file','/api/results') else 500000))
     d=json.loads(self.rfile.read(size))
     check(isinstance(d,dict))
+   if isinstance(self,handler) and not database.dsn:
+    raise database.SetupRequired('Connect PostgreSQL to enable registration and admin access.')
+   ensure_ready()
    with lock,closing(DB()) as db,db:
-
-    row=db.execute('select * from settings').fetchone()
+    # Guard read-modify-write operations across separate function instances.
+    write=post and path.startswith('/api/') and path!='/api/result-file'
+    row=db.execute('select * from settings'+(' for update' if write else '')).fetchone()
     c=json.loads(row['config'])
     c.setdefault('merchant',merchant.copy())
     prepare(c)
     if not post:
-     if path=='/revision':return self.reply({'version':c['version']})
-     if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN))
-     if path in ('/admin','/admin/'):return self.reply(Path('admin.html').read_bytes(),kind='text/html;charset=utf-8')
-     if re.fullmatch('/[a-zA-Z0-9-]+[.](webp|svg|js|css|ttf|txt)',path):
-      img=db.execute('select * from media where name=?',(path[1:],)).fetchone()
-      # Use the light display copy only for the matching upload. Keep the original in media.
-      if path=='/logo.svg' and (not img or hashlib.sha256(img['data']).hexdigest()==Path('brand.sha256').read_text().strip()):
-       return self.reply(Path('brand.webp').read_bytes(),kind='image/webp')
-      if img:return self.reply(img['data'],kind=img['kind'])
-      if path[1:] in assets(c) and not Path('public'+path).exists():return self.reply(Path('public/hero.webp').read_bytes(),kind='image/webp')
-      return super().do_GET()
-     if not path.startswith('/api/'):
-      key=path.removesuffix('index.html').rstrip('/')+'/'
-      html=build.render(c).get(key)
-      if html:return self.reply(edited(html,c['edits'].get(key,{})),kind='text/html;charset=utf-8')
-      return self.send_error(404)
+     if not path.startswith('/api/'):return self.public_page(path,c,db)
     if post and path in ('/payment-status','/trial-result'):return quick_status(self,db,d,path=='/trial-result')
     if post and path in ('/profile','/payment'):return player_request(self,db,path,d,c)
     jar=SimpleCookie(self.headers.get('Cookie',''))
     token=jar['tcth'].value if 'tcth' in jar else ''
     if post and path in ('/register','/api/add-player'):
      manual=path=='/api/add-player'
-     if manual and sessions.get(token,0)<time.time():return self.reply(dict(error='Please sign in.'),401)
+     if manual and not authenticated(db,token):return self.reply(dict(error='Please sign in.'),401)
      if not manual and not c['info']['registration']:return self.reply(dict(error='Registrations are currently closed.'),409)
      name,phone,email,state,role=[d[k].strip() for k in ('name','phone','email','state','role')]
      trials=d['trials']
@@ -163,8 +199,6 @@ class Site(SimpleHTTPRequestHandler):
      return self.reply(dict(player=pid))
     now=time.time()
     if post and path=='/api/login':
-     for key,expiry in list(sessions.items()):
-      if expiry<=now:sessions.pop(key,None)
      ip=self.client_address[0]
      attempts[ip]=[t for t in attempts.get(ip,[]) if now-t<60]
      if len(attempts[ip])>=8:return self.reply(dict(error='Try again in one minute.'),429)
@@ -172,9 +206,11 @@ class Site(SimpleHTTPRequestHandler):
       attempts[ip].append(now)
       return self.reply(dict(error='Incorrect login.'),401)
      token=secrets.token_urlsafe(32)
-     sessions[token]=now+28800
+     db.execute('delete from tcth_admin_sessions where expires_at<=now()')
+     db.execute("insert into tcth_admin_sessions values(?,now()+interval '8 hours')",(session_hash(token),))
+     db.commit()
      return self.reply({},cookie=token)
-    if sessions.get(token,0)<now:return self.reply(dict(error='Please sign in.'),401)
+    if not authenticated(db,token):return self.reply(dict(error='Please sign in.'),401)
     if not post and path in ('/api/dashboard','/api/revision'):
      rev=db.execute('select coalesce(max(id),0) as rev from history').fetchone()['rev']
      if path=='/api/revision':return self.reply(dict(rev=rev,version=c['version']))
@@ -185,13 +221,14 @@ class Site(SimpleHTTPRequestHandler):
     check(post)
     if path=='/api/result-file':return self.reply(dict(rows=results.parse(d)))
     if path=='/api/logout':
-     sessions.pop(token,None)
+     db.execute('delete from tcth_admin_sessions where token_hash=?',(session_hash(token),))
+     db.commit()
      return self.reply({},cookie='')
     if path=='/api/password':
      check(len(d['password'])>=10 and secrets.compare_digest(digest(d['current'],row['salt']),row['secret']))
      salt=secrets.token_hex(16)
      db.execute('update settings set salt=?,secret=?',(salt,digest(d['password'],salt)))
-     sessions.clear()
+     db.execute('delete from tcth_admin_sessions')
     elif path in ('/api/player','/api/verify','/api/archive','/api/edit','/api/manual-payment','/api/ground'):
      manage(db,path,d,c,check)
     elif path=='/api/delete':
@@ -239,9 +276,20 @@ class Site(SimpleHTTPRequestHandler):
     else:return self.send_error(404)
     db.commit()
     self.reply(dict(ok=True))
+  except database.SetupRequired as error:
+   return self.unavailable(post,path,str(error))
+  except database.psycopg.OperationalError:
+   return self.unavailable(post,path,'Database unavailable. Please try again later.')
   except cms.Invalid as error:self.reply(dict(error=str(error)),400)
   except (ValueError,TypeError,KeyError,AttributeError,IndexError):self.reply(dict(error='Check your details and try again.'),400)
+
+# Vercel discovers a class declaration and supplies its own handle_request().
+class handler(Site):
+ pass
+
 if __name__=='__main__':
- from database import periodic_backup
- threading.Thread(target=periodic_backup,daemon=True).start()
- ThreadingHTTPServer(('',3000),Site).serve_forever()
+ ensure_ready()
+ if not database.dsn:
+  from database import periodic_backup
+  threading.Thread(target=periodic_backup,daemon=True).start()
+ ThreadingHTTPServer(('',int(os.getenv('PORT','3000'))),Site).serve_forever()

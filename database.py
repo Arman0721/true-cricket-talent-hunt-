@@ -6,7 +6,14 @@ import psycopg
 from psycopg.rows import dict_row
 folder=Path(os.getenv('PG_WORK',str(root/'.pg'))).resolve()
 binpath=root/'vendor/pgserver/pginstall/bin'
+dsn=os.environ.get('DATABASE_URL') or os.environ.get('POSTGRES_URL')
+class SetupRequired(Exception):
+ pass
+
 def start():
+ if dsn:return
+ if os.environ.get('VERCEL'):
+  raise SetupRequired('Connect PostgreSQL to enable registration and admin access.')
  with open(str(folder)+'.startup.lock','a') as gate:
   fcntl.flock(gate,fcntl.LOCK_EX)
   _start()
@@ -29,11 +36,15 @@ def _start():
   time.sleep(.5)
  raise RuntimeError('PostgreSQL did not become ready')
 def connect():
+ if dsn:
+  # Transaction poolers can switch connections between requests.
+  return psycopg.connect(dsn,row_factory=dict_row,connect_timeout=6,prepare_threshold=None)
  return psycopg.connect(host=str(folder),user='cricket',dbname='postgres',row_factory=dict_row,connect_timeout=4)
 class DB:
  def __init__(self):
   try:self.conn=connect()
   except psycopg.OperationalError:
+   if dsn:raise
    start()
    self.conn=connect()
  def __enter__(self):return self
@@ -52,7 +63,14 @@ def uid(conn):
 def init(initial_settings):
  start()
  with DB().conn as db:
-  db.execute("""create table if not exists settings(id integer primary key,config text,salt text,secret text);
+  if dsn:
+   # Serialize first setup across cold starts and skip repeated DDL on warm schemas.
+   db.execute("select pg_advisory_xact_lock(736901126)")
+   if db.execute("select to_regclass('tcth_admin_sessions') as ready").fetchone()['ready']:
+    return
+  db.execute("""create table if not exists tcth_admin_sessions(
+   token_hash text primary key, expires_at timestamptz not null);
+  create table if not exists settings(id integer primary key,config text,salt text,secret text);
   create table if not exists media(name text primary key,kind text,data bytea);
   create table if not exists registrations(id bigserial primary key,player text unique not null,name text,phone text,email text,state text,trials text,role text,fee integer,status text default 'New',created timestamp default current_timestamp,payment text default 'Unpaid',utr text,note text default '',verified timestamp,archived boolean default false,payee text default '');
   alter table registrations add column if not exists source text default 'Website';
