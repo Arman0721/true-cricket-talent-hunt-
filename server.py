@@ -249,7 +249,7 @@ class Site(SimpleHTTPRequestHandler):
     self.reply(dict(ok=True))
   except cms.Invalid as error:self.reply(dict(error=str(error)),400)
   except (ValueError,TypeError,KeyError,AttributeError,IndexError):self.reply(dict(error='Check your details and try again.'),400)
-handler=Site
+class handler(Site):pass
 if __name__=='__main__':
  from database import periodic_backup
  threading.Thread(target=periodic_backup,daemon=True).start()
