@@ -79,9 +79,15 @@ def run():
                                 json.dumps(dict(user="admin123", password=password)).encode(),
                                 headers={"Content-Type": "application/json"})
                 cookie = client.open(login).headers["Set-Cookie"].split(";")[0]
+                # Simulate upgrading an existing six-table deployment with active sessions.
+                assert database.dsn.startswith(f"host={database.folder} ")
+                with database.connect() as db:
+                    db.execute("drop table tcth_login_limits, tcth_submissions")
                 server.ready = False
                 del os.environ["TCTH_ADMIN_PASSWORD"]
                 server.ensure_ready()
+                with database.connect() as db:
+                    assert db.execute("select count(*) as n from pg_class where relname in ('tcth_login_limits','tcth_submissions') and relrowsecurity").fetchone()["n"] == 2
                 dashboard = Request(base + "/api/dashboard", headers={"Cookie": cookie})
                 assert len(json.load(client.open(dashboard))["players"]) == 8
                 client.open(Request(base + "/api/logout", b"{}",

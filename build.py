@@ -91,9 +91,9 @@ def render(config):
  if config.get('slides'):
   slides=[(item['pic'],*(escape(item[k]) for k in ('tag','top','bottom','description','button')),item['target']) for item in config['slides']]
  hero='<section class="hero" aria-label="Cricket trials" aria-roledescription="carousel"><div class="track">'
- for pic,tag,t1,t2,desc,label,key in slides:
+ for pic,tag,t1,t2,caption,label,key in slides:
   file=pic if pic.endswith('.webp') else pic+'.webp'
-  hero+=f'''<div class="slide" style="--photo:url(/{file})"><div class="tag">{tag}</div><h1>{t1}<br><em>{t2}</em></h1><p>{desc}</p><div class="actions">{reg}<a class="btn outline" href="/{key}/">{label}</a></div></div>'''
+  hero+=f'''<div class="slide" style="--photo:url(/{file})"><div class="tag">{tag}</div><h1>{t1}<br><em>{t2}</em></h1><p>{caption}</p><div class="actions">{reg}<a class="btn outline" href="/{key}/">{label}</a></div></div>'''
  dots=''.join(f'<button aria-label="Slide {i}"></button>' for i in range(1,len(slides)+1))
  hero+=f'''</div><div class="dots"><b class="count"></b>{dots}<span>{len(slides):02d}</span><button id="pause"></button></div><div class="arrows"><button id="prev" aria-label="Previous slide">‹</button><button id="next" aria-label="Next slide">›</button></div></section>'''
  rail=block('City trials','Find your <em>city</em>',f'''<div class="controls"><a href="/trials/">View all cities →</a><button class="move" data-dir="-1" aria-label="Previous cities">‹</button><button class="move" data-dir="1" aria-label="Next cities">›</button></div><div class="cities rail">{cards(cities)}</div>''','directory')

@@ -27,7 +27,8 @@ if(photos.length){
  }
 }
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
-let opts
+let opts,registrationKey
+const newRequestKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
 const money=v=>v==null?'Pending':'₹'+Number(v).toLocaleString('en-IN')
 const primary=$('#trialCity'),others=$('#otherCities'),addCity=$('#addCity')
 function cityOptions(){
@@ -63,7 +64,9 @@ function calculate(){
  $('#fullNow').textContent=role?money(fee)+' now':'Choose role'
  $('#later').textContent=role?money(fee)+' at the ground':'Full role fee at the ground'
  $('#amount').innerHTML='<span>Pay online<b>'+money(online)+'</b></span><span>At the ground<b>'+money(ground)+'</b></span><span>Total cost<b>'+money(role?online+ground:null)+'</b></span><small>'+(partial?'The ₹199 token is extra. ':'No token required. ')+'Free T-shirt at the ground after payment approval.</small>'
- form.querySelector('[type=submit]').textContent=role&&online?'Continue to pay '+money(online)+' →':'Continue registration →'
+ const paused=opts.checkout===false&&fee>0
+ if(paused)$('#amount').insertAdjacentHTML('beforeend','<small>Online payment is paused. Save your ID and return through Payment Status to complete payment later.</small>')
+ form.querySelector('[type=submit]').textContent=paused?'Save application →':role&&online?'Continue to pay '+money(online)+' →':'Continue registration →'
  statusText.textContent=''
 }
 form.onchange=e=>{if(e.target.name==='trial')cityOptions();calculate()}
@@ -73,7 +76,10 @@ document.querySelectorAll('.register,[data-reg]').forEach(b=>b.onclick=async()=>
  statusText.textContent='Loading registration…'
  signup.showModal()
  try{
- opts=await (await fetch('/options')).json()
+ const response=await fetch('/options')
+ if(!response.ok)throw Error('Unavailable')
+ opts=await response.json()
+ registrationKey=newRequestKey()
  form.reset()
  form.elements.state.length=1
  opts.states.forEach(x=>form.elements.state.add(new Option(x,x)))
@@ -95,6 +101,8 @@ document.querySelectorAll('.register,[data-reg]').forEach(b=>b.onclick=async()=>
 form.onsubmit=async e=>{
  e.preventDefault()
  const submit=form.querySelector('button[type=submit]'),fd=new FormData(form),data=Object.fromEntries(fd)
+ if(submit.disabled)return
+ data.request_key=registrationKey
  data.trials=fd.getAll('trial')
  data.fee=opts.fees[data.role]
  if(!data.trials.length){primary.focus();return}
@@ -103,8 +111,18 @@ form.onsubmit=async e=>{
  const response=await fetch('/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
  if(!response.ok){statusText.textContent=(await response.json()).error;return}
  const result=await response.json()
- sessionStorage.setItem('trialProfile',JSON.stringify({player:result.player,phone:data.phone}))
- location.assign('/status/#payment')
+ try{
+  sessionStorage.setItem('trialProfile',JSON.stringify({player:result.player,phone:data.phone}))
+ }catch{
+  form.hidden=true
+  statusText.textContent='Application saved. Your ID is '+result.player+'. Open Payment Status with this ID to continue.'
+  return
+ }
+ // Changing just the fragment on the status page does not reload the profile.
+ if($('#lookup')){
+  history.replaceState(null,'','/status/#payment')
+  location.reload()
+ }else location.assign('/status/#payment')
  }catch{statusText.textContent='Could not save registration. Please try again.'}
  finally{submit.disabled=false}
 }
@@ -167,7 +185,7 @@ if($('.rail')){
 if($('#lookup')){
  const holder=$('#player'),msg=$('#message'),lookup=$('#lookup')
  const safe=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
- let credentials,reviewTimer,lastProfile,recipient,sequence=0
+ let credentials,reviewTimer,lastProfile,recipient,amount,sequence=0
  const line=(k,v)=>'<div><small>'+safe(k)+'</small><strong>'+safe(v)+'</strong></div>'
  function tokenDetails(p){
   if(p.payment_plan==='legacy')return ''
@@ -179,23 +197,23 @@ if($('#lookup')){
   clearTimeout(reviewTimer)
   msg.textContent=''
   try{
-   const resp=await fetch(utr?'/payment':'/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,utr,recipient})})
+   const resp=await fetch(utr?'/payment':'/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,utr,recipient,amount})})
    const p=await resp.json()
    if(ticket!==sequence)return
    if(!resp.ok){
     if(resp.status===403){
-     sessionStorage.removeItem('trialProfile')
+     try{sessionStorage.removeItem('trialProfile')}catch{}
      holder.hidden=true;holder.replaceChildren();$('.lookup').hidden=false
      msg.textContent=p.error;return
     }
     throw Error(p.error)
    }
-   sessionStorage.setItem('trialProfile',JSON.stringify(credentials))
+   try{sessionStorage.setItem('trialProfile',JSON.stringify(credentials))}catch{}
    const check=()=>{if(document.hidden||$('#proof input')?.value)reviewTimer=setTimeout(check,3000);else view(null,true)}
    reviewTimer=setTimeout(check,3000)
    const signature=JSON.stringify(p)
    if(watch&&lastProfile===signature)return
-   lastProfile=signature;recipient=p.upi
+   lastProfile=signature;recipient=p.upi;amount=p.online
    $('.lookup').hidden=true;holder.hidden=false
    const paid=p.payment==='Verified',review=p.payment==='Under review',cancel=p.status==='Cancelled'
    holder.innerHTML='<div class="tag">Player centre</div><h1>'+safe(p.name)+'</h1><div class="profileLayout"><article><small>YOUR REGISTRATION ID</small><h3>'+safe(p.player)+'</h3><button id="copy">Copy ID</button> '+(!paid&&!review&&!cancel?'<button id="goPay">Go to payment ↓</button>':'')+'<p>Save this ID for payment status. Use your registered mobile number to check trial results.</p>'+
@@ -204,15 +222,22 @@ if($('#lookup')){
    if($('#goPay'))$('#goPay').onclick=()=>$('#pay').parentElement.scrollIntoView({behavior:'smooth'})
    $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(p.player);$('#copy').textContent='ID copied'}catch{window.prompt('Copy your ID',p.player)}}
    $('#refreshProfile').onclick=()=>view()
-   $('#leave').onclick=()=>{++sequence;clearTimeout(reviewTimer);sessionStorage.removeItem('trialProfile');location.replace('/status/')}
+   $('#leave').onclick=()=>{++sequence;clearTimeout(reviewTimer);try{sessionStorage.removeItem('trialProfile')}catch{};if(location.hash)location.replace('/status/');else location.reload()}
    const pay=$('#pay')
    if(cancel)pay.textContent='Application cancelled. Do not pay.'
    else if(paid)pay.innerHTML='<h3>✓ Registration successful</h3><p>Payment approved. Wait for your invitation before booking travel.</p>'+p.schedule.map(s=>line(s.city,[s.date,s.venue].filter(Boolean).join(' · ')||'To be announced')).join('')+'<button id="print">Print confirmation</button>'
    else if(review)pay.innerHTML='<h3>Payment under review</h3>'+'<p>We will check the credit against the bank statement. Do not pay again. This page updates automatically.</p>'
+   else if(p.can_submit===false)pay.innerHTML='<p>Online payments are paused. Keep your registration ID and check Payment Status later. Do not transfer money to any other account.</p>'
    else{
     pay.innerHTML=(p.payment==='Rejected'?'<p class="warn">Payment declined. Check your bank record before submitting another reference. Do not pay twice.</p>':'')+(p.uri?'<img class="qr" alt="Scan to pay by UPI" src="'+(p.qrUrl||'data:image/png;base64,'+p.qr)+'">'+line('Recipient',p.payee)+line('UPI ID',p.upi)+(p.qrUrl?'<p>Enter '+money(p.online)+' if your app asks for the amount.</p>':'')+'<a class="btn payLink" href="'+safe(p.uri)+'">Pay with UPI →</a><ol><li>Scan the QR or open a supported UPI app such as Google Pay or PhonePe.</li><li>Check the recipient and '+money(p.online)+' in your app. Pay once only. Never share your PIN or OTP.</li><li>Open the successful transaction and copy its 12-digit UPI reference (UTR). Submit below for manual verification.</li></ol>':'<p>New payments are paused. If already paid, submit your reference below.</p>')+
     '<form id="proof"><label>UPI reference (UTR)<input name="utr" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12 digits"></label><button>Submit for verification</button></form>'
-    $('#proof').onsubmit=e=>{e.preventDefault();view(e.target.elements.utr.value)}
+    $('#proof').onsubmit=async e=>{
+     e.preventDefault()
+     const button=e.target.querySelector('button')
+     if(button.disabled)return
+     button.disabled=true
+     try{await view(e.target.elements.utr.value)}finally{button.disabled=false}
+    }
    }
    if($('#print'))$('#print').onclick=()=>window.print()
    if(!watch)window.scrollTo(0,0)
@@ -298,19 +323,22 @@ if($('#lookup')){
   checkCode()
  }
  mode(location.hash==='#result')
- if(location.hash==='#payment'&&sessionStorage.trialProfile){credentials=JSON.parse(sessionStorage.trialProfile);view()}
+ if(location.hash==='#payment'){
+  try{credentials=JSON.parse(sessionStorage.getItem('trialProfile'))}catch{}
+  if(credentials?.player&&credentials?.phone)view()
+ }
  window.onhashchange=()=>{if(location.hash!=='#payment')location.reload()}
  window.onpageshow=e=>{if(e.persisted)location.reload()}
 }
 
 // Keep the public view in sync without discarding a registration or UTR.
 async function syncPage(){
- if(document.hidden||signup.open||$('#viewer').open||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
+ if(document.hidden||signup.open||$('#viewer').open||$('#resume input')?.value||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
  try{
   const res=await fetch('/revision')
   if(res.ok&&String((await res.json()).version)!==document.body.dataset.version)location.reload()
  }catch{}
 }
-setInterval(syncPage,3000)
+setInterval(syncPage,15000)
 document.addEventListener('visibilitychange',syncPage)
 if('BroadcastChannel' in window)new BroadcastChannel('tcth-live').onmessage=syncPage

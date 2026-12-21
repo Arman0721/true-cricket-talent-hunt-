@@ -21,6 +21,7 @@ const paths=[
  'M8 5H4v16h16V5h-4M8 3h8v4H8zM8 13l3 3 5-5'
 ]
 const icon=i=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg>'
+let dashboardRequest=0
 let data,c,tab=0,page='/',timer,dirty=false,busy=false
 const updates='BroadcastChannel' in window?new BroadcastChannel('tcth-live'):null
 const refreshLogo=()=>document.querySelectorAll('.brand img,.accessLogo').forEach(i=>i.src='/logo.svg?v='+c.version)
@@ -43,6 +44,8 @@ function toast(text){
 }
 $('#record').addEventListener('close',()=>{if(!$('#record').open)$('#record').replaceChildren()})
 function signout(){
+ ++dashboardRequest
+ busy=false
  $('#record').close();$('#record').replaceChildren();panel.hidden=true;login.hidden=false;work.replaceChildren();data=c=null
  $('#login form').reset()
  $('#login input[name=password]').type='password'
@@ -60,7 +63,10 @@ $('#retryConnection').onclick=async e=>{
  try{await load()}finally{retry.disabled=false}
 }
 async function request(path,body){
- const res=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ const payload=body?JSON.stringify(body):null
+ if(payload&&new Blob([payload]).size>4400000)throw Error('Upload too large. Save fewer images or rows at a time.')
+ const res=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:payload}:{})
+ if(res.status===413)throw Error('Request too large. Save fewer images or rows at a time.')
  const result=await res.json().catch(()=>{throw Error('Unexpected server response. Please retry.')})
  if(path==='dashboard'||path==='login'){
   if(res.status===503&&!data)connectionIssue(result.error)
@@ -76,13 +82,16 @@ async function request(path,body){
 window.addEventListener('unhandledrejection',e=>{toast(e.reason.message);e.preventDefault()})
 async function load(quiet=false){
  if(busy&&quiet===true)return
+ const ticket=++dashboardRequest
  busy=true
  let result
  try{result=await request('dashboard')}catch(e){
   if(!data&&e.status!==401){signout();connectionIssue(e.message)}
   else if(e.status!==401)toast(e.message)
   return
- }finally{busy=false}
+ }finally{if(ticket===dashboardRequest)busy=false}
+ // Discard a delayed response after logout or a newer dashboard refresh.
+ if(ticket!==dashboardRequest)return
  if(quiet===true&&(dirty||$('#record').open||!data))return
  const logoChanged=c&&c.version!==result.config.version
  const saved=$('#filter')&&[1,2,8].includes(tab)?[$('#filter').value,$('#filterPay').value,$('.scroll').scrollLeft,document.activeElement===$('#filter'),$('#filter').selectionStart]:null
@@ -102,14 +111,15 @@ async function sync(){
  if(!data||document.hidden||busy)return
  const sync=$('#sync')
  try{
+ const ticket=dashboardRequest
  const info=await request('revision')
- if(!data)return
+ if(!data||ticket!==dashboardRequest||busy)return
  if(info.rev!==data.rev||info.version!==c.version){
  if(dirty||$('#record').open||work.contains(document.activeElement)&&!document.activeElement.closest('.rosterFilters,.cityPicker')&&document.activeElement.matches('input:not(#filter),select:not(#filterPay),textarea')){
  sync.className='wait';sync.textContent='Updates waiting';return
  }
  if(info.version!==c.version||[0,1,2,8,9,15,16].includes(tab))await load(true)
- else {const result=await request('dashboard');if(data&&result.config.version===c.version){data.players=result.players;data.events=result.events;data.rev=result.rev}}
+ else {const result=await request('dashboard');if(data&&ticket===dashboardRequest&&result.rev>=data.rev&&result.config.version===c.version){data.players=result.players;data.events=result.events;data.rev=result.rev}}
  }
  sync.className='';sync.textContent='Live'
  }catch{sync.className='off';sync.textContent='Offline'}
@@ -144,7 +154,6 @@ function render(){
 }
 async function save(changes){
  const body={version:c.version,...changes}
- if(new Blob([JSON.stringify(body)]).size>=18000000)return toast('Save fewer photos at once. Limit uploads to 12 MB per save.')
  await request('config',body)
  await load();toast('Saved to website')
 }
@@ -207,10 +216,18 @@ function players(){
   return rows.filter(r=>matches(r)&&(!pay.selectedIndex||r.payment===pay.value)&&(!term||Object.values(r).join(' ').toLowerCase().includes(term)))
  }
  function table(){
- const list=filtered()
+ let list=filtered()
  $('#total').textContent=(selectedCity||'All cities')+' · '+list.length+(list.length===1?' registration · ':' registrations · ')+currency(list.filter(r=>r.payment==='Verified').reduce((sum,r)=>sum+r.received,0))+' approved'
+ const area=$('.scroll')
  if(tab===2&&$('#filterPay').value==='Under review')return paymentCards(list)
- $('.scroll').innerHTML='<table><thead><tr><th>Player</th><th>Online status</th><th>Fees</th><th>Manage</th><th>Free T-shirt</th><th>Trial cities</th><th>Role</th><th>Mobile</th><th>Status</th><th>Reference</th><th>Submitted (UTC)</th></tr></thead><tbody>'+list.map(r=>'<tr><td><b>'+esc(r.name)+'</b><br><small>'+r.player+' · '+esc(r.source)+'</small></td><td>'+badge(r.payment)+'</td><td>'+amountSummary(r)+'</td><td><button data-id="'+r.id+'">'+(r.payment==='Under review'?'Review payment':r.archived?'Details':'Edit')+'</button></td>'+[r.shirt,r.trials,r.role,r.phone,r.status,r.utr||r.receipt||'—',r.created.slice(0,16)].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!list.length?'<p>No matching applications.</p>':'')
+ const pending=tab===2?list.filter(r=>r.payment==='Under review'):[]
+ if(pending.length){
+  paymentCards(pending)
+  list=list.filter(r=>r.payment!=='Under review')
+  if(!list.length)return
+ }else area.replaceChildren()
+ const tableHTML='<table><thead><tr><th>Player</th><th>Online status</th><th>Fees</th><th>Manage</th><th>Free T-shirt</th><th>Trial cities</th><th>Role</th><th>Mobile</th><th>Status</th><th>Reference</th><th>Submitted (UTC)</th></tr></thead><tbody>'+list.map(r=>'<tr><td><b>'+esc(r.name)+'</b><br><small>'+r.player+' · '+esc(r.source)+'</small></td><td>'+badge(r.payment)+'</td><td>'+amountSummary(r)+'</td><td><button data-id="'+r.id+'">'+(r.payment==='Under review'?'Review payment':r.archived?'Details':'Edit')+'</button></td>'+[r.shirt,r.trials,r.role,r.phone,r.status,r.utr||r.receipt||'—',r.created.slice(0,16)].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!list.length?'<p>No matching applications.</p>':'')
+ area.insertAdjacentHTML('beforeend',tableHTML)
  work.querySelectorAll('tbody [data-id]').forEach((b,i)=>{
   b.setAttribute('aria-label',b.textContent+' · '+list[i].player)
   b.closest('tr').onclick=()=>record(list[i])
@@ -685,6 +702,7 @@ function chooseTrials(list=[]){
  return '<fieldset><legend>Trial cities</legend>'+[...new Set([...Object.keys(c.trials),...list])].map(k=>'<label><input name="trial" type="checkbox" value="'+esc(k)+'" '+(list.includes(k)?'checked':'')+'>'+esc(k)+'</label>').join('')+'</fieldset>'
 }
 function addPlayer(){
+ const request_key=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
  const dlg=$('#record')
  dlg.innerHTML='<button class="close">Close</button><h2>Add player</h2><form>'+playerFields()+
  '<label>Payment option<select name="payment_plan"><option value="full">Full payment</option><option value="partial">Partial payment · ₹199 token</option></select></label>'+
@@ -715,7 +733,7 @@ function addPlayer(){
   if(paid&&!confirm('Confirm receipt of '+currency(obj.payment_plan==='partial'?data.token:fee)+' by '+obj.method+' for '+obj.name+'?'))return
   submit.disabled=true
   try{
-   const result=await request('add-player',{...obj,paid,fee,trials:fd.getAll('trial')})
+   const result=await request('add-player',{...obj,request_key,paid,fee,trials:fd.getAll('trial')})
    f.innerHTML='<h3>Application created</h3><p>Registration ID</p><b class="playerId">'+esc(result.player)+'</b> '+badge(paid||!fee?'Verified':'Unpaid')+'<p>Use this ID for payment status and the registered mobile number for trial results.</p>'
    $('#recordError').textContent=''
    $('#clearFilters').click()

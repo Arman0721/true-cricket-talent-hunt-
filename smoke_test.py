@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
 
 
-def run():
+def run(check=None):
     root = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix=".pgtest-", dir=root) as work:
         os.environ["PG_WORK"] = str(Path(work) / "db")
@@ -25,7 +25,7 @@ def run():
             with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Site) as app:
                 threading.Thread(target=app.serve_forever, daemon=True).start()
                 try:
-                    check_site(f"http://127.0.0.1:{app.server_port}", password)
+                    (check or check_site)(f"http://127.0.0.1:{app.server_port}", password)
                 finally:
                     app.shutdown()
         finally:

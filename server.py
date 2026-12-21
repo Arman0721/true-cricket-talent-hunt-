@@ -3,8 +3,8 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import urlsplit
 from html import escape,unescape
-from contextlib import closing
-import sqlite3,json,re,os,time,secrets,hashlib,base64,threading
+from contextlib import closing,nullcontext
+import gzip,json,re,os,secrets,hashlib,threading,io
 os.chdir(Path(__file__).resolve().parent)
 import database
 import build
@@ -27,7 +27,6 @@ def initial_settings():
  config=json.loads(Path('site.json').read_text(encoding='utf-8'))
  config['merchant']=merchant.copy()
  return json.dumps(config),salt,digest(password,salt)
-attempts={}
 lock=threading.RLock()
 ready=False
 
@@ -102,17 +101,25 @@ def validate(c):
 class Site(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory='assets',**kw)
  def end_headers(self):
-  self.send_header('Cache-Control','no-store')
+  self.send_header('Cache-Control','public, max-age=0, must-revalidate' if getattr(self,'static_file',False) else 'no-store')
+  self.send_header('X-Frame-Options','DENY')
+  self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
   self.send_header('Referrer-Policy','no-referrer')
   self.send_header('X-Content-Type-Options','nosniff')
-  self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'")
+  self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
   super().end_headers()
  def reply(self,obj,code=200,kind='application/json',cookie=None):
   data=obj if isinstance(obj,bytes) else (json.dumps(obj,default=str) if kind=='application/json' else obj).encode()
   self.send_response(code)
   self.send_header('Content-Type',kind)
+  # Keep large admin rosters within the serverless response size limit.
+  if kind=='application/json' and len(data)>128000:
+   self.send_header('Vary','Accept-Encoding')
+   if 'gzip' in self.headers.get('Accept-Encoding','').lower().replace(' ','').split(','):
+    data=gzip.compress(data,compresslevel=3)
+    self.send_header('Content-Encoding','gzip')
   self.send_header('Content-Length',str(len(data)))
-  if cookie is not None:self.send_header('Set-Cookie','tcth='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+('28800' if cookie else '0')+('; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''))
+  if cookie is not None:self.send_header('Set-Cookie','tcth='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+('28800' if cookie else '0')+('; Secure' if os.environ.get('VERCEL_ENV')=='production' or self.headers.get('X-Forwarded-Proto')=='https' else ''))
   self.end_headers()
   if self.command!='HEAD':self.wfile.write(data)
  def do_HEAD(self):self.dispatch(False)
@@ -120,7 +127,7 @@ class Site(SimpleHTTPRequestHandler):
  def do_POST(self):self.dispatch(True)
  def public_page(self,path,c,db):
   if path=='/revision':return self.reply({'version':c['version']})
-  if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN))
+  if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN,checkout=bool(c['merchant']['enabled'] and c['merchant']['upi'])))
   if path in ('/admin','/admin/'):return self.reply(Path('admin.html').read_bytes(),kind='text/html;charset=utf-8')
   if re.fullmatch('/[a-zA-Z0-9-]+[.](webp|svg|js|css|ttf|txt)',path):
    img=db.execute('select * from media where name=?',(path[1:],)).fetchone() if db else None
@@ -152,6 +159,10 @@ class Site(SimpleHTTPRequestHandler):
  def dispatch(self,post):
   try:
    path=urlsplit(self.path).path
+   # Bundled scripts, styles and fonts have no database overrides.
+   if not post and re.fullmatch(r'/[a-zA-Z0-9-]+[.](js|css|ttf|txt)',path):
+    self.static_file=True
+    return super().do_HEAD() if self.command=='HEAD' else super().do_GET()
    if os.environ.get('VERCEL'):
     ip=self.headers.get('x-vercel-forwarded-for','').split(',')[0].strip()
     if ip:self.client_address=(ip,self.client_address[1])
@@ -159,15 +170,19 @@ class Site(SimpleHTTPRequestHandler):
    if post:
     check(self.headers.get_content_type()=='application/json' and self.headers.get('Sec-Fetch-Site')!='cross-site')
     size=int(self.headers.get('Content-Length',0))
-    check(0<size<(18000000 if path in ('/api/config','/api/merchant') else 4500000 if path in ('/api/image','/api/result-file','/api/results') else 500000))
+    limit=4400000 if path in ('/api/config','/api/merchant','/api/image','/api/result-file','/api/results','/api/attendance') else 500000
+    if size>limit:return self.reply(dict(error='Request too large. Save fewer images or rows at once.'),413)
+    check(size>0)
     d=json.loads(self.rfile.read(size))
     check(isinstance(d,dict))
    if isinstance(self,handler) and not database.dsn:
     raise database.SetupRequired(database.MISSING)
    ensure_ready()
-   with lock,closing(DB()) as db,db:
+   # Static page and photo reads do not share mutable request state.
+   with (lock if post else nullcontext()),closing(DB()) as db,db:
     # Guard read-modify-write operations across separate function instances.
-    write=post and path.startswith('/api/') and path!='/api/result-file'
+    # Serialize submissions with manual receipts, decisions and config edits.
+    write=post and (path in ('/register','/payment') or (path.startswith('/api/') and path!='/api/result-file'))
     row=db.execute('select * from settings'+(' for update' if write else '')).fetchone()
     c=json.loads(row['config'])
     c.setdefault('merchant',merchant.copy())
@@ -182,11 +197,21 @@ class Site(SimpleHTTPRequestHandler):
      manual=path=='/api/add-player'
      if manual and not authenticated(db,token):return self.reply(dict(error='Please sign in.'),401)
      if not manual and not c['info']['registration']:return self.reply(dict(error='Registrations are currently closed.'),409)
+     request_key=d.get('request_key')
+     if request_key is not None:
+      check(isinstance(request_key,str) and re.fullmatch('[0-9a-f]{32}',request_key))
+      fingerprint=hashlib.sha256((path+json.dumps(d,sort_keys=True)).encode()).hexdigest()
+      receipt=db.execute('select player,payload_hash from tcth_submissions where request_key=?',(request_key,)).fetchone()
+      if receipt:
+       if not secrets.compare_digest(receipt['payload_hash'],fingerprint):
+        return self.reply(dict(error='This form was already submitted. Check your existing registration.'),409)
+       return self.reply(dict(player=receipt['player']))
      name,phone,email,state,role=[d[k].strip() for k in ('name','phone','email','state','role')]
      trials=d['trials']
      check(1<len(name)<=80 and state in states and re.fullmatch('[6-9][0-9]{9}',phone))
      check(not email or len(email)<=160 and re.fullmatch(r'[^@\s]+@[^@\s]+',email))
      check(type(trials)==list and 0<len(trials)==len(set(trials)) and all(t in c['trials'] for t in trials))
+     check(type(d['fee'])==int)
      if role not in c['fees'] or d['fee']!=c['fees'][role]:return self.reply(dict(error='Fees changed. Reopen the form to review.'),409)
      plan=d.get('payment_plan','full')
      check(plan in ('full','partial') and (plan=='full' or d['fee']>0))
@@ -194,19 +219,26 @@ class Site(SimpleHTTPRequestHandler):
      pid=uid(db.conn)
      reg=db.execute('insert into registrations(player,name,phone,email,state,trials,role,fee,token_fee,payment_plan,payment,status,source) values(?,?,?,?,?,?,?,?,?,?,?,?,?) returning *',
        (pid,name,phone,email,state,', '.join(trials),role,c['fees'][role],token_fee,plan,'Unpaid' if d['fee'] else 'Verified','New' if d['fee'] else 'Confirmed','Admin' if manual else 'Website')).fetchone()
+     if request_key:
+      db.execute('insert into tcth_submissions values(?,?,?)',(request_key,fingerprint,pid))
      audit(db,'Player added manually' if manual else 'Application created',pid,role+' · '+plan+' · ₹'+str(token_fee or d['fee']))
      if manual and d.get('paid') is True:
       record_payment(db,reg,{**d,'payment':'Verified'})
      db.commit()
      return self.reply(dict(player=pid))
-    now=time.time()
     if post and path=='/api/login':
-     ip=self.client_address[0]
-     attempts[ip]=[t for t in attempts.get(ip,[]) if now-t<60]
-     if len(attempts[ip])>=8:return self.reply(dict(error='Try again in one minute.'),429)
-     if d['user']!='admin123' or not secrets.compare_digest(digest(d['password'],row['salt']),row['secret']):
-      attempts[ip].append(now)
+     key=session_hash(row['salt']+self.client_address[0])
+     db.execute("delete from tcth_login_limits where expires_at<=now()")
+     limit=db.execute('select failures from tcth_login_limits where client_key=?',(key,)).fetchone()
+     if limit and limit['failures']>=8:return self.reply(dict(error='Try again in one minute.'),429)
+     check(isinstance(d['password'],str) and len(d['password'])<=1024)
+     matches=secrets.compare_digest(digest(d['password'],row['salt']),row['secret'])
+     if d['user']!='admin123' or not matches:
+      db.execute("""insert into tcth_login_limits values(?,1,now()+interval '60 seconds')
+                    on conflict(client_key) do update set failures=tcth_login_limits.failures+1""",(key,))
+      db.commit()
       return self.reply(dict(error='Incorrect login.'),401)
+     db.execute("delete from tcth_login_limits where client_key=?",(key,))
      token=secrets.token_urlsafe(32)
      db.execute('delete from tcth_admin_sessions where expires_at<=now()')
      db.execute("insert into tcth_admin_sessions values(?,now()+interval '8 hours')",(session_hash(token),))
@@ -227,7 +259,7 @@ class Site(SimpleHTTPRequestHandler):
      db.commit()
      return self.reply({},cookie='')
     if path=='/api/password':
-     check(len(d['password'])>=10 and secrets.compare_digest(digest(d['current'],row['salt']),row['secret']))
+     check(10<=len(d['password'])<=1024 and secrets.compare_digest(digest(d['current'],row['salt']),row['secret']))
      salt=secrets.token_hex(16)
      db.execute('update settings set salt=?,secret=?',(salt,digest(d['password'],salt)))
      db.execute('delete from tcth_admin_sessions')
@@ -267,10 +299,10 @@ class Site(SimpleHTTPRequestHandler):
        name='photo-'+secrets.token_hex(8)+'.webp'
        c['gallery'].append(name)
       check(name in assets(c) or name in c['gallery'])
-      data=base64.b64decode(d['data'],validate=True)
-      kind='image/png' if data.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg' if data.startswith(b'\xff\xd8\xff') else 'image/webp' if data[0:4]==b'RIFF' and data[8:12]==b'WEBP' else None
-      check(kind)
-      db.execute('insert into media values(?,?,?) on conflict(name) do update set kind=excluded.kind,data=excluded.data',(name,kind,data))
+      image=cms.upload('data:,'+d['data'])
+      output=io.BytesIO()
+      image.save(output,format='WEBP',quality=92)
+      db.execute('insert into media values(?,?,?) on conflict(name) do update set kind=excluded.kind,data=excluded.data',(name,'image/webp',output.getvalue()))
       c['images']=list(set(c['images']+[name.split('.')[0]]))
      c['version']+=1
      audit(db,'Site updated','',d.get('name',path) if path!='/api/config' else ', '.join(k for k in ('trials','edits','fees','slides','extra','info','questions','layouts') if c[k]!=json.loads(row['config']).get(k)))
@@ -278,8 +310,13 @@ class Site(SimpleHTTPRequestHandler):
     else:return self.send_error(404)
     db.commit()
     self.reply(dict(ok=True))
+  except (BrokenPipeError,ConnectionResetError):
+   # The browser cancelled a request while navigating to a new page.
+   self.close_connection=True
   except database.SetupRequired as error:
    return self.unavailable(post,path,str(error))
+  except database.psycopg.errors.UniqueViolation:
+   self.reply(dict(error='This record or reference already exists. Refresh and review the entry.'),409)
   except database.psycopg.errors.InsufficientPrivilege:
    return self.unavailable(post,path,'Check that the PostgreSQL role can create and update the site tables.')
   except database.psycopg.OperationalError:

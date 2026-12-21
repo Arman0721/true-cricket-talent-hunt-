@@ -43,11 +43,12 @@ merchant={'upi':'','name':'True Cricket Talent Hunt','enabled':False}
 def audit(db,action,player='',details=''):
  db.execute('insert into history(action,player,details) values(?,?,?)',(action,player,details))
 def profile(r,c):
- result={k:r[k] for k in ('name','player','email','phone','state','trials','role','status','fee','payment','created','archived')}
+ result={k:r[k] for k in ('name','player','trials','role','status','fee','payment')}
  result.update(account(r))
  result['schedule']=[dict(city=k,date=v['date'],venue=v['venue']) for k,v in c['trials'].items() if k in r['trials'].split(', ')]
  m=c['merchant']
- if m['enabled'] and r['payment'] in ('Unpaid','Rejected') and not r['archived'] and r['status']!='Cancelled':
+ result['can_submit']=bool(m.get('upi'))
+ if m['enabled'] and result['can_submit'] and r['payment'] in ('Unpaid','Rejected') and not r['archived'] and r['status']!='Cancelled':
   params=dict(pa=m['upi'],pn=m['name'],am=str(result['online'])+'.00',cu='INR',tn='Cricket trial '+str(r['id']))
   uri='upi://pay?'+urlencode(params,quote_via=quote)
   output=io.BytesIO()
@@ -108,6 +109,10 @@ def player_request(site,db,path,d,c):
  if path=='/payment':
   if d.get('recipient') and d['recipient']!=c['merchant']['upi']:
    return site.reply(dict(error='The receiving account changed. Do not pay again. Contact the organiser with your reference.'),409)
+  if not c['merchant'].get('upi'):
+   return site.reply(dict(error='No receiving account configured. Contact the organiser.'),409)
+  if 'amount' in d and d['amount']!=(r['token_fee'] or r['fee']):
+   return site.reply(dict(error='The fee changed. Refresh and check your receipt before submitting. Do not pay twice.'),409)
   utr=d['utr'].strip()
   if not re.fullmatch('[0-9]{12}',utr) or r['payment'] not in ('Unpaid','Rejected') or r['status']=='Cancelled':
    return site.reply(dict(error='Refresh the profile and check your 12-digit UPI reference.'),400)

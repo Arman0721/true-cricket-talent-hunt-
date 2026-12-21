@@ -1,4 +1,4 @@
-"""Trial results. Only a published score and grade are available by player code."""
+"""Trial results. Public mobile lookups return only published results."""
 import base64,csv,io,math,re,zipfile,json
 from cms import require,Invalid
 from payments import audit
@@ -28,16 +28,37 @@ def save_rules(db,c,d):
  db.execute('update settings set config=?',(json.dumps(c),))
  audit(db,'Grading scale updated','',', '.join(f"{x['min']:g} → {x['grade']}" for x in c['grading']))
 
+def locked_roster(db,rows):
+ # One round trip to Neon per batch, regardless of the number of players.
+ ids=[item['player'] for item in rows]
+ require(all(isinstance(pid,str) for pid in ids) and len(set(ids))==len(ids),'Duplicate or missing registration ID.')
+ return {r['player']:r for r in db.execute(
+  """select player,xmin::text as revision,trials,attendance,trial_result from registrations
+     where player=any(?::text[]) and not archived order by player for update""",(ids,))}
+
+def apply_batch(db,column,changes):
+ if not changes:return
+ assert column in ('trial_result','attendance')
+ db.execute(f"""with updates as (
+    select * from jsonb_to_recordset(?::jsonb)
+      as x(player text, value jsonb, action text, details text)
+   ), saved as (
+    update registrations r set {column}=u.value from updates u
+    where r.player=u.player returning r.player
+   )
+   insert into history(action,player,details)
+    select u.action,u.player,u.details from updates u join saved using(player)""",
+   (json.dumps(changes),))
+
 def save_results(db,c,d):
  rows=d['rows']
  require(d['version']==c['version'],'Settings changed. Refresh and review the grades again.')
  require(isinstance(rows,list) and 1<=len(rows)<=5000 and type(d['publish'])==bool,'Save 1–5,000 results per batch.')
- seen=set()
+ roster=locked_roster(db,rows)
+ changes=[]
  for item in rows:
   pid=item['player']
-  require(pid not in seen,'Duplicate registration ID.')
-  seen.add(pid)
-  reg=db.execute('select xmin::text as revision,trial_result from registrations where player=? and not archived for update',(pid,)).fetchone()
+  reg=roster.get(pid)
   require(reg and reg['revision']==item['revision'],f'{pid} changed. Refresh before saving.')
   score=mark(item['score'])
   manual=label(item.get('manual',''))
@@ -47,9 +68,9 @@ def save_results(db,c,d):
   require(not d['publish'] or grade,'Set the grade boundaries or enter a grade before publishing.')
   result=dict(score=score,grade=grade,manual=bool(manual),published=d['publish'])
   if result==reg['trial_result']:continue
-  db.execute('update registrations set trial_result=?::jsonb where player=?',(json.dumps(result),pid))
-  audit(db,'Result published' if d['publish'] else 'Result saved as draft',pid,
-        ' · '.join([str(score) if score is not None else 'No score',grade or 'Ungraded','Manual' if manual else 'Automatic']))
+  details=' · '.join([str(score) if score is not None else 'No score',grade or 'Ungraded','Manual' if manual else 'Automatic'])
+  changes.append(dict(player=pid,value=result,action='Result published' if d['publish'] else 'Result saved as draft',details=details))
+ apply_batch(db,'trial_result',changes)
 
 def template(db):
  from openpyxl import Workbook
@@ -126,18 +147,18 @@ def attendance(db,d):
  city=d['city']
  updates=d['rows']
  require(isinstance(updates,list) and 0<len(updates)<=5000,'Select 1–5,000 players.')
- seen=set()
+ roster=locked_roster(db,updates)
+ changes=[]
  for item in updates:
   pid=item['player']
   state=item['state']
-  require(pid not in seen and state in ('Present','Absent','Unmarked'),'Check the selected players and attendance.')
-  seen.add(pid)
-  r=db.execute('select xmin::text as revision,trials,attendance from registrations where player=? and not archived for update',(pid,)).fetchone()
+  require(state in ('Present','Absent','Unmarked'),'Check the selected players and attendance.')
+  r=roster.get(pid)
   require(r and r['revision']==item['revision'] and city in r['trials'].split(', '),'Roster changed. Refresh before marking attendance.')
   marks=r['attendance']
   previous=marks.get(city,'Unmarked')
   if previous==state:continue
   if state=='Unmarked':marks.pop(city,None)
   else:marks[city]=state
-  db.execute('update registrations set attendance=?::jsonb where player=?',(json.dumps(marks),pid))
-  audit(db,'Trial attendance',pid,f'{city} · {previous} → {state}')
+  changes.append(dict(player=pid,value=marks,action='Trial attendance',details=f'{city} · {previous} → {state}'))
+ apply_batch(db,'attendance',changes)

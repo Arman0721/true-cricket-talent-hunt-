@@ -88,3 +88,21 @@ Use the trial city selector or a city button in Overview, Registrations, Payment
 More filters & saved views lets you combine dropdowns and registration dates (inclusive Indian calendar days). Views are stored by screen in this browser and exclude the search text. Reset filters shows all entries. Result counts, the results CSV and automatic grading use the displayed list. The Excel template covers all cities. When importing while a city is selected, include scores only for players currently shown.
 
 Run `python smoke_test.py` to test a separate temporary database, the admin login, the Excel template and both payment options for each role. This test makes no external payment requests.
+
+## Pre-release checks
+
+Install the local requirements and run these commands from the repository root as a non-root user. Each script uses a separate disposable PostgreSQL database.
+
+```sh
+python smoke_test.py
+python vercel_test.py
+python production_test.py
+node --check assets/app.js
+node --check assets/admin.js
+```
+
+The production regression suite submits synthetic forms concurrently, decodes generated QR images, checks recipient switches and duplicate payment references, edits sample content, and exercises 5,000-row result and attendance batches. The Vercel checks include an upgrade from the original schema and session persistence after restart. No test contacts a bank or makes a transfer.
+
+On release, confirm the live recipient in UPI Settings and check the bank statement before approving any reference. A submitted UTR alone does not establish payment. Keep the admin password unique, review the published-results privacy settings with players, and verify the database provider's restore window before opening registrations.
+
+For optional browser coverage, install Playwright with `python -m pip install playwright`, then run `python -m playwright install chromium` and `python browser_test.py`. Set `CHROMIUM_PATH` to use an existing Chromium executable. This checks internal pages at two viewport widths, registration from each status tab, and a delayed dashboard response after logout.

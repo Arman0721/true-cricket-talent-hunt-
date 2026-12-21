@@ -59,6 +59,18 @@ def uid(conn):
   if conn.execute("insert into issued_ids(player) values(%s) on conflict do nothing returning player",(candidate,)).fetchone():
    return candidate
  raise RuntimeError('Unable to reserve a registration ID')
+def request_tables(db):
+ # Keep retry receipts and login limits across separate Vercel workers.
+ if db.execute("select to_regclass('tcth_submissions') is not null and to_regclass('tcth_login_limits') is not null as done").fetchone()['done']:
+  return
+ db.execute("""create table if not exists tcth_submissions(
+   request_key text primary key, payload_hash text not null,
+   player text not null references registrations(player) on delete cascade);
+  create table if not exists tcth_login_limits(
+   client_key text primary key, failures integer not null, expires_at timestamptz not null);
+  alter table tcth_submissions enable row level security;
+  alter table tcth_login_limits enable row level security;""")
+
 def init(initial_settings):
  start()
  with DB().conn as db:
@@ -68,6 +80,7 @@ def init(initial_settings):
    tables=('tcth_admin_sessions','registrations','issued_ids','media','settings','history')
    if db.execute('select bool_and(to_regclass(name) is not null) as ready from unnest(%s::text[]) t(name)',(list(tables),)).fetchone()['ready']:
     if db.execute('select 1 from settings limit 1').fetchone():
+     request_tables(db)
      return
   db.execute("""create table if not exists tcth_admin_sessions(
    token_hash text primary key, expires_at timestamptz not null);
@@ -92,6 +105,9 @@ def init(initial_settings):
   create unique index if not exists unique_paid on registrations(utr) where payment='Verified';
   create table if not exists history(id bigserial primary key,created timestamp default current_timestamp,action text,player text,details text);
   """)
+  request_tables(db)
+  for table in ('registrations','issued_ids','history','settings','media','tcth_admin_sessions'):
+   db.execute('alter table '+table+' enable row level security')
   if not db.execute('select 1 from settings').fetchone():
    source=os.getenv('DB_FILE')
    if source:

@@ -7,3 +7,5 @@ __pycache__/
 smoke_test.py
 requirements-local.txt
 vercel_test.py
+production_test.py
+browser_test.py
