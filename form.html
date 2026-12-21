@@ -1,0 +1,25 @@
+<dialog id="signup" aria-labelledby="formTitle"><button class="close" aria-label="Close">×</button>
+<div class="formHead"><img class="accessLogo" src="/logo.svg" alt="True Cricket Talent Hunt"><h2 id="formTitle">Trial <em>registration</em></h2></div>
+<form>
+<div class="pairs">
+<label>Player name<input name="name" placeholder="Full name" minlength="2" maxlength="80" autocomplete="name" required></label>
+<label>Mobile number (+91)<input name="phone" type="tel" autocomplete="tel-national" pattern="[6-9][0-9]{9}" maxlength="10" placeholder="10-digit number" required></label>
+<label>Email <small>(optional)</small><input type="email" name="email" maxlength="160" autocomplete="email" placeholder="you@example.com"></label>
+<label>State / UT<select name="state" autocomplete="address-level1" required><option value="">Select state</option></select></label>
+</div>
+<div class="pickers">
+<div class="trialPicker">
+<label for="trialCity">Trial cities</label>
+<select name="trial" id="trialCity" required><option value="">Select trial city</option></select>
+<div id="otherCities"></div>
+<button type="button" id="addCity">+ Add another city</button>
+</div>
+<label>Playing role<select name="role" required><option value="">Choose playing role</option></select></label>
+</div>
+<fieldset class="plans"><legend>Payment option</legend>
+<label><input type="radio" name="payment_plan" value="full" checked><span>Full payment<b id="fullNow">Pay online</b><small>Nothing due at the ground</small></span></label>
+<label><input type="radio" name="payment_plan" value="partial"><span>Partial payment<b>₹199 now</b><small id="later">Full role fee at the ground</small></span></label>
+</fieldset>
+<output id="amount" aria-live="polite"></output>
+<p>Ages 12 and above. A parent or guardian must register players under 18. Refund requests are reviewed individually. <a href="/terms-and-conditions/" target="_blank">Terms</a> · <a href="/refund-policy/" target="_blank">Refund policy</a> · <a href="/privacy/" target="_blank">Privacy</a> · <a href="/disclaimer/" target="_blank">Disclaimer</a></p>
+<button type="submit">Continue to payment →</button></form><p role="status"></p></dialog>

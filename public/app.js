@@ -1,0 +1,315 @@
+const $=s=>document.querySelector(s)
+const nav=$('nav'), menu=$('#menu'), signup=$('#signup'), form=$('#signup form'), statusText=$('#signup [role=status]')
+function toggle(open){
+ nav.classList.toggle('open',open)
+ menu.setAttribute('aria-expanded',open)
+ menu.textContent=open?'×':'☰'
+}
+menu.onclick=()=>toggle(!nav.classList.contains('open'))
+nav.onclick=()=>toggle(false)
+const viewer=$('#viewer'),photos=[...document.querySelectorAll('.grid button')]
+if(photos.length){
+ viewer.insertAdjacentHTML('beforeend','<div class="photoControls"><button aria-label="Previous photo">‹</button><span aria-live="polite"></span><button aria-label="Next photo">›</button></div>')
+ let index=0
+ function showPhoto(n){
+  index=(n+photos.length)%photos.length
+  const photo=photos[index].querySelector('img')
+  $('#viewer img').src=photo.src
+  $('#viewer img').alt=photo.alt
+  $('.photoControls span').textContent=(index+1)+' / '+photos.length+' · '+photo.alt+(photos[index].querySelector('small')?' · AI illustration':'')
+ }
+ photos.forEach((b,i)=>b.onclick=()=>{showPhoto(i);viewer.showModal()})
+ const arrows=viewer.querySelectorAll('.photoControls button')
+ arrows.forEach((b,i)=>{b.hidden=photos.length===1;b.onclick=()=>showPhoto(index+(i?1:-1))})
+ viewer.onkeydown=e=>{
+  if(e.key==='ArrowRight')showPhoto(index+1)
+  if(e.key==='ArrowLeft')showPhoto(index-1)
+ }
+}
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
+let opts
+const money=v=>v==null?'Pending':'₹'+Number(v).toLocaleString('en-IN')
+const primary=$('#trialCity'),others=$('#otherCities'),addCity=$('#addCity')
+function cityOptions(){
+ const boxes=[...form.querySelectorAll('select[name=trial]')]
+ const selected=boxes.map(box=>box.value)
+ for(const box of boxes){
+  const previous=box.value
+  box.replaceChildren(new Option('Select trial city',''))
+  for(const name of opts.cities){
+   if(!selected.includes(name)||name===previous)box.add(new Option(name,name))
+  }
+  box.value=previous
+ }
+ addCity.disabled=selected.includes('')||boxes.length>=opts.cities.length
+ addCity.hidden=opts.cities.length<=1
+}
+addCity.onclick=()=>{
+ const row=document.createElement('div'),box=document.createElement('select'),remove=document.createElement('button')
+ box.name='trial';box.required=true;box.setAttribute('aria-label','Additional trial city')
+ remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','Remove additional city')
+ remove.onclick=()=>{row.remove();cityOptions();addCity.focus()}
+ row.append(box,remove);others.append(row);cityOptions();box.focus()
+}
+function calculate(){
+ const role=form.elements.role.value
+
+ const fee=opts.fees[role]
+ const token=form.querySelector('[value="partial"]')
+ token.disabled=fee===0
+ if(token.disabled)form.elements.payment_plan.value='full'
+ const partial=token.checked
+ const online=partial?opts.token:fee,ground=partial?fee:0
+ $('#fullNow').textContent=role?money(fee)+' now':'Choose role'
+ $('#later').textContent=role?money(fee)+' at the ground':'Full role fee at the ground'
+ $('#amount').innerHTML='<span>Pay online<b>'+money(online)+'</b></span><span>At the ground<b>'+money(ground)+'</b></span><span>Total cost<b>'+money(role?online+ground:null)+'</b></span><small>'+(partial?'The ₹199 token is extra. ':'No token required. ')+'Free T-shirt at the ground after payment approval.</small>'
+ form.querySelector('[type=submit]').textContent=role&&online?'Continue to pay '+money(online)+' →':'Continue registration →'
+ statusText.textContent=''
+}
+form.onchange=e=>{if(e.target.name==='trial')cityOptions();calculate()}
+document.querySelectorAll('.register,[data-reg]').forEach(b=>b.onclick=async()=>{
+ toggle(false)
+ form.hidden=true
+ statusText.textContent='Loading registration…'
+ signup.showModal()
+ try{
+ opts=await (await fetch('/options')).json()
+ form.reset()
+ form.elements.state.length=1
+ opts.states.forEach(x=>form.elements.state.add(new Option(x,x)))
+ others.replaceChildren()
+ primary.value=''
+ cityOptions()
+ if(opts.cities.includes(document.body.dataset.city))primary.value=document.body.dataset.city
+ cityOptions()
+ const role=form.elements.role
+ role.length=1
+ for(const [name,fee] of Object.entries(opts.fees))role.add(new Option(name+' · '+money(fee),name))
+ role.value=b.dataset.role||''
+ form.hidden=false
+ statusText.textContent=''
+ signup.scrollTop=0
+ calculate()
+ }catch{statusText.textContent='Registration unavailable. Please try again.'}
+})
+form.onsubmit=async e=>{
+ e.preventDefault()
+ const submit=form.querySelector('button[type=submit]'),fd=new FormData(form),data=Object.fromEntries(fd)
+ data.trials=fd.getAll('trial')
+ data.fee=opts.fees[data.role]
+ if(!data.trials.length){primary.focus();return}
+ submit.disabled=true
+ try{
+ const response=await fetch('/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ if(!response.ok){statusText.textContent=(await response.json()).error;return}
+ const result=await response.json()
+ sessionStorage.setItem('trialProfile',JSON.stringify({player:result.player,phone:data.phone}))
+ location.assign('/status/#payment')
+ }catch{statusText.textContent='Could not save registration. Please try again.'}
+ finally{submit.disabled=false}
+}
+if(document.body.dataset.open==='0')document.querySelectorAll('.rates button').forEach(b=>{b.disabled=true;b.title='Registration closed'})
+const hero=$('.hero')
+if(hero&&$('.track').children.length===1){$('.dots').hidden=true;$('.arrows').hidden=true}
+else if(hero){
+ const track=$('.track'),pause=$('#pause'),dots=[...document.querySelectorAll('.dots button:not(#pause)')]
+ let index=0,timer,paused=document.body.dataset.auto==='0'||matchMedia('(prefers-reduced-motion: reduce)').matches,start
+ function schedule(){
+  clearInterval(timer)
+  if(!paused)timer=setInterval(()=>{if(!document.hidden&&!signup.open&&!hero.querySelector(".slide :focus"))go(index+1)},Number(document.body.dataset.delay)*1000)
+ }
+ function go(i){
+  index=(i+dots.length)%dots.length
+  track.style.transform='translateX(-'+index*100+'%)'
+  dots.forEach((d,j)=>{
+   d.classList.toggle('active',index===j)
+   d.setAttribute('aria-pressed',index===j)
+   track.children[j].inert=j!==index
+  })
+  $('.count').textContent=String(index+1).padStart(2,'0')
+  schedule()
+ }
+ function update(){
+  pause.textContent=''
+  pause.setAttribute('aria-label',paused?'Play slideshow':'Pause slideshow')
+  schedule()
+ }
+ pause.onclick=()=>{paused=!paused;update()}
+ dots.forEach((d,i)=>d.onclick=()=>go(i))
+ $('#prev').onclick=()=>go(index-1)
+ $('#next').onclick=()=>go(index+1)
+ hero.onkeydown=e=>{if(e.key==='ArrowLeft')go(index-1);if(e.key==='ArrowRight')go(index+1)}
+ hero.onpointerdown=e=>{if(!e.target.closest('a,button')){start=e.clientX;hero.setPointerCapture(e.pointerId)}}
+ hero.onpointercancel=()=>start=null
+ hero.onpointerup=e=>{
+  if(start!=null&&Math.abs(start-e.clientX)>45)go(index+Math.sign(start-e.clientX))
+  start=null
+ }
+ go(0);update()
+}
+if($('#search'))$('#search').oninput=e=>{
+ let visible=0
+ document.querySelectorAll('.cities a').forEach(a=>{
+  a.hidden=!a.textContent.toLowerCase().includes(e.target.value.toLowerCase().trim())
+  if(!a.hidden)visible++
+ })
+ $('#empty').hidden=visible>0
+}
+if($('.rail')){
+ for(const b of document.querySelectorAll('.move'))b.onclick=()=>{
+ const row=$('.rail'),dir=Number(b.dataset.dir)
+ let x=row.scrollLeft+dir*(row.firstElementChild.offsetWidth+20)
+ if(dir>0&&row.scrollLeft+row.clientWidth>=row.scrollWidth-2)x=0
+ if(dir<0&&row.scrollLeft<2)x=row.scrollWidth
+ row.scrollTo({left:x,behavior:'smooth'})
+ }
+}
+if($('#lookup')){
+ const holder=$('#player'),msg=$('#message'),lookup=$('#lookup')
+ const safe=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ let credentials,reviewTimer,lastProfile,recipient,sequence=0
+ const line=(k,v)=>'<div><small>'+safe(k)+'</small><strong>'+safe(v)+'</strong></div>'
+ function tokenDetails(p){
+  if(p.payment_plan==='legacy')return ''
+  return line('Ground fee · '+p.ground,money(p.ground_fee))+line('Total cost',money(p.total))+
+   line('Amount received',money(p.received))+line('Free T-shirt',p.shirt)
+ }
+ async function view(utr,watch=false){
+  const ticket=++sequence
+  clearTimeout(reviewTimer)
+  msg.textContent=''
+  try{
+   const resp=await fetch(utr?'/payment':'/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,utr,recipient})})
+   const p=await resp.json()
+   if(ticket!==sequence)return
+   if(!resp.ok){
+    if(resp.status===403){
+     sessionStorage.removeItem('trialProfile')
+     holder.hidden=true;holder.replaceChildren();$('.lookup').hidden=false
+     msg.textContent=p.error;return
+    }
+    throw Error(p.error)
+   }
+   sessionStorage.setItem('trialProfile',JSON.stringify(credentials))
+   const check=()=>{if(document.hidden||$('#proof input')?.value)reviewTimer=setTimeout(check,3000);else view(null,true)}
+   reviewTimer=setTimeout(check,3000)
+   const signature=JSON.stringify(p)
+   if(watch&&lastProfile===signature)return
+   lastProfile=signature;recipient=p.upi
+   $('.lookup').hidden=true;holder.hidden=false
+   const paid=p.payment==='Verified',review=p.payment==='Under review',cancel=p.status==='Cancelled'
+   holder.innerHTML='<div class="tag">Player centre</div><h1>'+safe(p.name)+'</h1><div class="profileLayout"><article><small>YOUR REGISTRATION ID</small><h3>'+safe(p.player)+'</h3><button id="copy">Copy ID</button> '+(!paid&&!review&&!cancel?'<button id="goPay">Go to payment ↓</button>':'')+'<p>Save this ID for payment status. Use your registered mobile number to check trial results.</p>'+
+    line('Registration',cancel?'Cancelled':paid?'Successfully registered':p.payment==='Rejected'?'Incomplete · check the review note':'Pending payment verification')+line(p.token_fee?'Partial payment · Token':p.payment_plan==='full'?'Full payment':'Payment',paid?'Approved':p.payment==='Rejected'?'Declined':p.payment)+tokenDetails(p)+line('Trial status',p.status)+line('Playing role',p.role)+line('Trial cities',p.trials)+
+    '<div class="panelActions"><button id="refreshProfile">Refresh</button><button id="leave">Back to status &amp; results</button></div></article><article><div class="tag">'+(p.token_fee?'Partial payment · Token':p.payment_plan==='full'?'Full payment':'Registration fee')+'</div><h2>'+money(p.online)+'</h2>'+(p.payment_plan!=='legacy'&&!cancel?'<p class="groundNote">'+(p.ground==='Due'?'Pay the full '+money(p.fee)+' separately at the ground. ':'No extra token or ground fee. ')+(p.shirt==='Collected'?'Free T-shirt collected.':paid?'Show your ID at the ground to collect your free T-shirt.':'Payment approval includes a free T-shirt at the ground.')+'</p>':'')+'<div id="pay"></div></article></div>'
+   if($('#goPay'))$('#goPay').onclick=()=>$('#pay').parentElement.scrollIntoView({behavior:'smooth'})
+   $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(p.player);$('#copy').textContent='ID copied'}catch{window.prompt('Copy your ID',p.player)}}
+   $('#refreshProfile').onclick=()=>view()
+   $('#leave').onclick=()=>{++sequence;clearTimeout(reviewTimer);sessionStorage.removeItem('trialProfile');location.replace('/status/')}
+   const pay=$('#pay')
+   if(cancel)pay.textContent='Application cancelled. Do not pay.'
+   else if(paid)pay.innerHTML='<h3>✓ Registration successful</h3><p>Payment approved. Wait for your invitation before booking travel.</p>'+p.schedule.map(s=>line(s.city,[s.date,s.venue].filter(Boolean).join(' · ')||'To be announced')).join('')+'<button id="print">Print confirmation</button>'
+   else if(review)pay.innerHTML='<h3>Payment under review</h3>'+'<p>We will check the credit against the bank statement. Do not pay again. This page updates automatically.</p>'
+   else{
+    pay.innerHTML=(p.payment==='Rejected'?'<p class="warn">Payment declined. Check your bank record before submitting another reference. Do not pay twice.</p>':'')+(p.uri?'<img class="qr" alt="Scan to pay by UPI" src="'+(p.qrUrl||'data:image/png;base64,'+p.qr)+'">'+line('Recipient',p.payee)+line('UPI ID',p.upi)+(p.qrUrl?'<p>Enter '+money(p.online)+' if your app asks for the amount.</p>':'')+'<a class="btn payLink" href="'+safe(p.uri)+'">Pay with UPI →</a><ol><li>Scan the QR or open a supported UPI app such as Google Pay or PhonePe.</li><li>Check the recipient and '+money(p.online)+' in your app. Pay once only. Never share your PIN or OTP.</li><li>Open the successful transaction and copy its 12-digit UPI reference (UTR). Submit below for manual verification.</li></ol>':'<p>New payments are paused. If already paid, submit your reference below.</p>')+
+    '<form id="proof"><label>UPI reference (UTR)<input name="utr" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12 digits"></label><button>Submit for verification</button></form>'
+    $('#proof').onsubmit=e=>{e.preventDefault();view(e.target.elements.utr.value)}
+   }
+   if($('#print'))$('#print').onclick=()=>window.print()
+   if(!watch)window.scrollTo(0,0)
+  }catch(e){if(watch){reviewTimer=setTimeout(()=>view(null,true),10000);return}msg.textContent=e.message;msg.scrollIntoView({block:'center'})}
+ }
+ const identity=(name,label,value)=>'<div class="lookupIdentity"><small>Player name</small><b>'+safe(name)+'</b>'+
+  (value?'<span>'+safe(label)+' · '+safe(value)+'</span>':'')+'</div>'
+ const quick=$('#quickResult'),code=lookup.elements.player,submit=lookup.querySelector('button')
+ let requestNo=0,resultMode=false,poll
+ function clearResult(){
+  ++requestNo;clearTimeout(poll);quick.hidden=true;quick.replaceChildren();msg.textContent='';submit.disabled=false
+ }
+ function mode(result){
+  clearResult()
+  resultMode=result
+  $('#quickMode').setAttribute('aria-pressed',!result)
+  $('#resultMode').setAttribute('aria-pressed',result)
+  code.value=''
+  $('#lookupTitle').innerHTML=result?'Result <em>check</em>':'Payment <em>status</em>'
+  code.type=result?'tel':'text'
+  code.name=result?'phone':'player'
+  code.autocomplete=result?'tel-national':'off'
+  code.inputMode=result?'numeric':'text'
+  code.pattern=result?'[6-9][0-9]{9}':'(?:[Tt][Cc][Tt][Hh])?[0-9]{6}'
+  code.placeholder=result?'10-digit mobile number':'TCTH123456 or 123456'
+  code.title=result?'Enter your registered 10-digit mobile number.':'Enter TCTH and six digits, or just the six digits.'
+  $('#lookupLabel').textContent=result?'Registered mobile number':'TCTH registration ID'
+  $('#lookupIntro').textContent=result?'Enter the mobile number used at registration to see your trial result.':'Use your TCTH ID or its six digits to check your payment.'
+  submit.textContent=result?'Check result →':'Check payment →'
+ }
+ $('#quickMode').onclick=()=>mode(false)
+ $('#resultMode').onclick=()=>mode(true)
+ code.oninput=clearResult
+ lookup.onsubmit=e=>{
+  e.preventDefault()
+  clearResult()
+  const player=code.value.trim().toUpperCase().replace(/^([0-9]{6})$/,'TCTH$1')
+  const payload=resultMode?{phone:code.value.trim()}:{player}
+  const ticket=requestNo
+  submit.disabled=true
+  let previous=''
+  async function checkCode(){
+   if(ticket!==requestNo||$('.lookup').hidden)return
+   if(document.hidden){poll=setTimeout(checkCode,8000);return}
+   try{
+    const res=await fetch(resultMode?'/trial-result':'/payment-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+    const info=await res.json()
+    if(ticket!==requestNo)return
+    if(!res.ok)throw Error(info.error)
+    poll=setTimeout(checkCode,8000)
+    const signature=JSON.stringify(info)
+    if(signature===previous)return
+    previous=signature
+    if(resultMode){
+     quick.dataset.state='Result'
+     quick.innerHTML=info.results.length?info.results.map(t=>
+      identity(t.name,'Registration ending in',t.ending?'••'+t.ending:'')+
+      line('Grade',t.grade)+line('Score',t.score==null?'—':t.score+' / 100')).join(''):
+      '<p>No published result for this number yet. Check the registered mobile number or try again later.</p>'
+    }else{
+     const actions={'Under review':'Your payment is being checked. Do not pay again.',Approved:'Payment approved. Your registration is confirmed.',Unpaid:'Payment pending.',Declined:'Check your bank statement before submitting another reference. Do not pay twice.'}
+     const cancelled=info.registration==='Cancelled'
+     quick.dataset.state=cancelled?'Cancelled':info.payment
+     quick.innerHTML=identity(info.name,info.trials.includes(',')?'Trial cities':'Trial city',info.trials)+
+      line(info.token_fee?'Token · '+money(info.token_fee):info.payment_plan==='full'?'Full · '+money(info.fee):'Payment status',info.payment)+line('Registration',info.registration)+tokenDetails(info)+'<p>'+safe(cancelled?'Registration cancelled. Do not pay.':info.payment_plan!=='legacy'&&info.payment==='Approved'?(info.ground==='Due'?'Token approved. Pay '+money(info.fee)+' at the ground. ':'Payment complete. ')+(info.shirt==='Eligible'?'Show your TCTH ID to collect your free T-shirt.':'Free T-shirt collected.'):actions[info.payment])+'</p>'
+     if(!cancelled&&['Unpaid','Declined'].includes(info.payment)){
+      quick.insertAdjacentHTML('beforeend','<details><summary>Continue to payment</summary><form id="resume"><label>Confirm your registered mobile number<input name="phone" type="tel" pattern="[6-9][0-9]{9}" maxlength="10" required></label><button>Open payment →</button></form></details>')
+      $('#resume').onsubmit=e=>{
+       e.preventDefault()
+       credentials={player,phone:e.target.elements.phone.value}
+       clearTimeout(poll)
+       location.hash='payment'
+       view()
+      }
+     }
+    }
+    if(quick.hidden){quick.hidden=false;quick.scrollIntoView({block:'nearest'})}
+   }catch(err){
+    if(ticket===requestNo){quick.hidden=true;msg.textContent=err.message;msg.scrollIntoView({block:'nearest'})}
+   }finally{if(ticket===requestNo)submit.disabled=false}
+  }
+  checkCode()
+ }
+ mode(location.hash==='#result')
+ if(location.hash==='#payment'&&sessionStorage.trialProfile){credentials=JSON.parse(sessionStorage.trialProfile);view()}
+ window.onhashchange=()=>{if(location.hash!=='#payment')location.reload()}
+ window.onpageshow=e=>{if(e.persisted)location.reload()}
+}
+
+// Keep the public view in sync without discarding a registration or UTR.
+async function syncPage(){
+ if(document.hidden||signup.open||$('#viewer').open||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
+ try{
+  const res=await fetch('/revision')
+  if(res.ok&&String((await res.json()).version)!==document.body.dataset.version)location.reload()
+ }catch{}
+}
+setInterval(syncPage,3000)
+document.addEventListener('visibilitychange',syncPage)
+if('BroadcastChannel' in window)new BroadcastChannel('tcth-live').onmessage=syncPage

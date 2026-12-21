@@ -1,0 +1,173 @@
+{
+  "fees": {
+    "Bowler": 999,
+    "Batsman": 999,
+    "Wicketkeeper-Batsman": 1199,
+    "All-rounder": 1199
+  },
+  "trials": {
+    "Patna": {
+      "state": "Bihar",
+      "near": "Hajipur, Danapur and Bihta",
+      "tip": "If you are crossing the Ganga from Hajipur, allow extra time for bridge traffic.",
+      "date": "",
+      "venue": ""
+    },
+    "Indore": {
+      "state": "Madhya Pradesh",
+      "near": "Dewas, Mhow and Ujjain",
+      "tip": "If you are coming from Ujjain or Dewas, check the earliest bus against your reporting time.",
+      "date": "",
+      "venue": ""
+    },
+    "Lucknow": {
+      "state": "Uttar Pradesh",
+      "near": "Barabanki, Unnao and Sitapur",
+      "tip": "Check whether the ground is near a Metro station before planning the last part of your trip.",
+      "date": "",
+      "venue": ""
+    },
+    "Gwalior": {
+      "state": "Madhya Pradesh",
+      "near": "Morena, Dabra and Bhind",
+      "tip": "Travelling from Dabra or Morena? Leave time to reach the ground from Gwalior Junction.",
+      "date": "",
+      "venue": ""
+    },
+    "Jaipur": {
+      "state": "Rajasthan",
+      "near": "Dausa, Tonk and Ajmer",
+      "tip": "Pack water and a cap for outdoor sessions, especially if you are travelling in the afternoon.",
+      "date": "",
+      "venue": ""
+    },
+    "Roorkee": {
+      "state": "Uttarakhand",
+      "near": "Haridwar, Laksar and Saharanpur",
+      "tip": "Check road conditions on the Haridwar route if travelling during pilgrimage season.",
+      "date": "",
+      "venue": ""
+    },
+    "Delhi": {
+      "state": "Delhi NCR",
+      "near": "Noida, Gurugram and Ghaziabad",
+      "tip": "Plan Metro changes and check the nearest exit to the ground once the address is available.",
+      "date": "",
+      "venue": ""
+    },
+    "Mumbai": {
+      "state": "Maharashtra",
+      "near": "Thane, Navi Mumbai and Kalyan",
+      "tip": "Check the suburban railway line and any weekend service changes before you travel.",
+      "date": "",
+      "venue": ""
+    },
+    "Kolkata": {
+      "state": "West Bengal",
+      "near": "Howrah, Salt Lake and Barrackpore",
+      "tip": "If you are arriving at Howrah, factor in time to cross the river for venues on the east bank.",
+      "date": "",
+      "venue": ""
+    },
+    "Agra": {
+      "state": "Uttar Pradesh ",
+      "near": "Dholpur ",
+      "date": "2026-12-26",
+      "venue": "8 Am",
+      "tip": "Tundlla se aajao"
+    }
+  },
+  "edits": {
+    "/": {
+      "Player Status & Profile": "Check Status",
+      "& Profile": "Profile"
+    }
+  },
+  "images": [
+    "logo",
+    "agra"
+  ],
+  "gallery": [
+    "practice-0.webp",
+    "practice-1.webp",
+    "practice-2.webp",
+    "practice-3.webp",
+    "61.webp",
+    "58.webp",
+    "59.webp",
+    "55.webp"
+  ],
+  "slides": [
+    {
+      "pic": "hero",
+      "tag": "All India Cricket Trials",
+      "top": "True Cricket",
+      "bottom": "Talent Hunt",
+      "description": "Showcase your skills. Get noticed. Take your game further.",
+      "button": "Find Your City",
+      "target": "trials"
+    },
+    {
+      "pic": "bowler",
+      "tag": "Pace & spin",
+      "top": "Make every",
+      "bottom": "Ball count",
+      "description": "Bring your best spell to the nets. See how trials work.",
+      "button": "Selection Process",
+      "target": "selection"
+    },
+    {
+      "pic": "keeper",
+      "tag": "Behind the stumps",
+      "top": "Own the",
+      "bottom": "Gloves",
+      "description": "Get ready for keeping drills, catches and quick returns.",
+      "button": "Trial Day Guide",
+      "target": "guide"
+    }
+  ],
+  "layouts": {},
+  "extra": {},
+  "info": {
+    "title": "True Cricket Talent Hunt",
+    "tagline": "Cricket trials across India",
+    "description": "Explore cricket trials, player registration and selection guidance with True Cricket Talent Hunt.",
+    "notice": "",
+    "phone": "",
+    "email": "",
+    "instagram": "",
+    "youtube": "",
+    "address": "",
+    "registration": true,
+    "autoplay": true,
+    "delay": 6.5
+  },
+  "questions": [
+    [
+      "Is my trial slot confirmed when I register?",
+      "Registration is complete after payment verification. Wait for an invitation with the ground address, date and reporting time before travelling."
+    ],
+    [
+      "Can a parent register a player?",
+      "Yes. A parent or guardian must submit the form for anyone under 18. Use the player’s name and an adult’s contact number. Age groups will be announced with each trial."
+    ],
+    [
+      "How much does it cost?",
+      "Pay by UPI in the player centre and submit the 12-digit reference for review. Choose a role on the form to see the latest fee information. Never pay someone promising selection."
+    ],
+    [
+      "Can I play as an all-rounder?",
+      "Choose All-rounder on the form. Prepare for both batting and bowling, and tell the coach which skill you consider your stronger one."
+    ],
+    [
+      "What if my city is missing?",
+      "Select one or more nearby trial cities that you can travel to. Choose as many locations as you need."
+    ],
+    [
+      "What kit should I bring?",
+      "Bring suitable shoes, water, your personal cricket gear and protective equipment. Check the trial invitation for surface restrictions and required ID."
+    ]
+  ],
+  "library": [],
+  "version": 1
+}

@@ -1,0 +1,247 @@
+from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
+from http.cookies import SimpleCookie
+from pathlib import Path
+from urllib.parse import urlsplit
+from html import escape,unescape
+from contextlib import closing
+import sqlite3,json,re,os,time,secrets,hashlib,base64,threading
+os.chdir(Path(__file__).resolve().parent)
+import database
+import build
+states='Andaman and Nicobar Islands|Andhra Pradesh|Arunachal Pradesh|Assam|Bihar|Chandigarh|Chhattisgarh|Dadra and Nagar Haveli and Daman and Diu|Delhi|Goa|Gujarat|Haryana|Himachal Pradesh|Jammu and Kashmir|Jharkhand|Karnataka|Kerala|Ladakh|Lakshadweep|Madhya Pradesh|Maharashtra|Manipur|Meghalaya|Mizoram|Nagaland|Odisha|Puducherry|Punjab|Rajasthan|Sikkim|Tamil Nadu|Telangana|Tripura|Uttar Pradesh|Uttarakhand|West Bengal'.split('|')
+default=dict(fees={'Bowler':999,'Batsman':999,'Wicketkeeper-Batsman':1199,'All-rounder':1199},trials={c:dict(state=s,near=n,tip=t,date='',venue='') for c,s,n,t in build.cities},edits={},images=[],version=1)
+def digest(p,s):
+ return hashlib.pbkdf2_hmac('sha256',p.encode(),bytes.fromhex(s),600000).hex()
+from database import DB,init,uid
+from payments import TOKEN,account,merchant,manage,record_payment,audit,player_request,profile,quick_status
+import cms,results
+def initial_settings():
+ password=os.environ.pop('TCTH_ADMIN_PASSWORD','')
+ if not password and os.isatty(0):
+  from getpass import getpass
+  password=getpass('Create admin password (12+ characters): ')
+  if password!=getpass('Repeat password: '):raise RuntimeError('Passwords did not match.')
+ if len(password)<12:
+  raise RuntimeError('Set TCTH_ADMIN_PASSWORD to at least 12 characters for the first run.')
+ salt=secrets.token_hex(16)
+ config=json.loads(Path('site.json').read_text(encoding='utf-8'))
+ config['merchant']=merchant.copy()
+ return json.dumps(config),salt,digest(password,salt)
+init(initial_settings)
+sessions={}
+attempts={}
+lock=threading.RLock()
+def check(test):
+ if not test: raise ValueError
+def fields(html):
+ return list(dict.fromkeys(unescape(x.strip()) for x in re.findall('>([^<>]+)<',html) if any(c.isalpha() for c in x)))
+def edited(html,changes):
+ def sub(m):
+  t=m[1].strip()
+  return '>'+m[1].replace(t,escape(changes[unescape(t)]))+'<' if unescape(t) in changes else m[0]
+ return re.sub('>([^<>]+)(?=<)',lambda m:sub(m)[:-1] if unescape(m[1].strip()) in changes else m[0],html)
+def prepare(c):
+ cms.defaults(c)
+ c.setdefault('gallery',build.gallery_defaults.copy())
+ c.setdefault('extra',{})
+ c.setdefault('questions',build.default_questions)
+ old_cost=['How much does it cost?', 'Pay by UPI in the player centre and submit the 12-digit reference for review. Choose a role on the form to see the latest fee information. Never pay someone promising selection.']
+ if old_cost in c['questions']:
+  original=[list(q) for q in build.default_questions[:2]]+[old_cost]+[list(q) for q in build.default_questions[5:]]
+  if c['questions']==original:c['questions']=list(build.default_questions)
+  else:c['questions'][c['questions'].index(old_cost)]=build.default_questions[2]
+ c.setdefault('info',{'phone':'','email':''})
+ c.setdefault('slides',[
+  dict(pic='hero',tag='All India Cricket Trials',top='True Cricket',bottom='Talent Hunt',description='Showcase your skills. Get noticed. Take your game further.',button='Find Your City',target='trials'),
+  dict(pic='bowler',tag='Pace & spin',top='Make every',bottom='Ball count',description='Bring your best spell to the nets. See how trials work.',button='Selection Process',target='selection'),
+  dict(pic='keeper',tag='Behind the stumps',top='Own the',bottom='Gloves',description='Get ready for keeping drills, catches and quick returns.',button='Trial Day Guide',target='guide')])
+def assets(c):
+ return ['logo.svg','hero.webp','bowler.webp','keeper.webp','55.webp','58.webp','59.webp','61.webp']+[k.lower().replace(' ','-')+'.webp' for k in c['trials']]
+def validate(c):
+ check(1<=len(c['fees'])<=24 and all(re.fullmatch('[A-Za-z][A-Za-z -]{1,35}',x) and x.strip()==x for x in c['fees']))
+ check(0<len(c['questions'])<=60)
+ for q,a in c['questions']:
+  check(1<=len(q.strip())<=200 and 1<=len(a.strip())<=2000)
+ check(len(c['extra'])<=40)
+ for slug,item in c['extra'].items():
+  check(re.fullmatch('[a-z0-9-]{1,64}',slug) and 1<=len(item['title'].strip())<=80 and 1<=len(item['body'].strip())<=10000)
+ check(re.fullmatch(r'[+0-9 -]{0,20}',c['info']['phone']))
+ email=c['info']['email']
+ check(not email or len(email)<160 and re.fullmatch(r'[^@\s]+@[^@\s]+',email))
+ check(1<=len(c['slides'])<=12)
+ for slide in c['slides']:
+  check(slide['pic'] in ['hero','keeper','bowler',*c['library']] and slide['target'] in ('trials','selection','about','guide','status','gallery','faq'))
+  for field,limit in [('tag',45),('top',14),('bottom',14),('description',90),('button',20)]:
+   check(0<len(slide[field].strip())<=limit)
+ for v in c['fees'].values(): check(type(v)==int and 0<=v<=999999)
+ check(0<len(c['trials'])<=100)
+ seen=set()
+ for k,t in c['trials'].items():
+  check(re.fullmatch('[A-Za-z]{2,40}(?: [A-Za-z]+)*',k) and k.lower() not in seen and k.lower() not in ['hero','bowler','keeper'])
+  seen.add(k.lower())
+  for field in ['state','near','tip','date','venue']:check(isinstance(t[field],str) and len(t[field])<1000)
+  check(t['state'].strip())
+ for changes in c['edits'].values():
+  for v in changes.values():check(isinstance(v,str) and len(v)<=3000)
+ build.render(c)
+class Site(SimpleHTTPRequestHandler):
+ def __init__(self,*a,**kw):super().__init__(*a,directory='public',**kw)
+ def end_headers(self):
+  self.send_header('Cache-Control','no-store')
+  self.send_header('Referrer-Policy','no-referrer')
+  self.send_header('X-Content-Type-Options','nosniff')
+  self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'")
+  super().end_headers()
+ def reply(self,obj,code=200,kind='application/json',cookie=None):
+  data=obj if isinstance(obj,bytes) else (json.dumps(obj,default=str) if kind=='application/json' else obj).encode()
+  self.send_response(code)
+  self.send_header('Content-Type',kind)
+  self.send_header('Content-Length',str(len(data)))
+  if cookie is not None:self.send_header('Set-Cookie','tcth='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+('28800' if cookie else '0')+('; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''))
+  self.end_headers()
+  self.wfile.write(data)
+ def do_HEAD(self):self.send_error(405)
+ def do_GET(self):self.handle_request(False)
+ def do_POST(self):self.handle_request(True)
+ def handle_request(self,post):
+  try:
+   path=urlsplit(self.path).path
+   d={}
+   if post:
+    check(self.headers.get_content_type()=='application/json' and self.headers.get('Sec-Fetch-Site')!='cross-site')
+    size=int(self.headers.get('Content-Length',0))
+    check(0<size<(18000000 if path in ('/api/config','/api/merchant') else 4500000 if path in ('/api/image','/api/result-file','/api/results') else 500000))
+    d=json.loads(self.rfile.read(size))
+    check(isinstance(d,dict))
+   with lock,closing(DB()) as db,db:
+
+    row=db.execute('select * from settings').fetchone()
+    c=json.loads(row['config'])
+    c.setdefault('merchant',merchant.copy())
+    prepare(c)
+    if not post:
+     if path=='/revision':return self.reply({'version':c['version']})
+     if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN))
+     if path in ('/admin','/admin/'):return self.reply(Path('admin.html').read_bytes(),kind='text/html;charset=utf-8')
+     if re.fullmatch('/[a-zA-Z0-9-]+[.](webp|svg|js|css|ttf|txt)',path):
+      img=db.execute('select * from media where name=?',(path[1:],)).fetchone()
+      # Use the light display copy only for the matching upload. Keep the original in media.
+      if path=='/logo.svg' and (not img or hashlib.sha256(img['data']).hexdigest()==Path('brand.sha256').read_text().strip()):
+       return self.reply(Path('brand.webp').read_bytes(),kind='image/webp')
+      if img:return self.reply(img['data'],kind=img['kind'])
+      if path[1:] in assets(c) and not Path('public'+path).exists():return self.reply(Path('public/hero.webp').read_bytes(),kind='image/webp')
+      return super().do_GET()
+     if not path.startswith('/api/'):
+      key=path.removesuffix('index.html').rstrip('/')+'/'
+      html=build.render(c).get(key)
+      if html:return self.reply(edited(html,c['edits'].get(key,{})),kind='text/html;charset=utf-8')
+      return self.send_error(404)
+    if post and path in ('/payment-status','/trial-result'):return quick_status(self,db,d,path=='/trial-result')
+    if post and path in ('/profile','/payment'):return player_request(self,db,path,d,c)
+    jar=SimpleCookie(self.headers.get('Cookie',''))
+    token=jar['tcth'].value if 'tcth' in jar else ''
+    if post and path in ('/register','/api/add-player'):
+     manual=path=='/api/add-player'
+     if manual and sessions.get(token,0)<time.time():return self.reply(dict(error='Please sign in.'),401)
+     if not manual and not c['info']['registration']:return self.reply(dict(error='Registrations are currently closed.'),409)
+     name,phone,email,state,role=[d[k].strip() for k in ('name','phone','email','state','role')]
+     trials=d['trials']
+     check(1<len(name)<=80 and state in states and re.fullmatch('[6-9][0-9]{9}',phone))
+     check(not email or len(email)<=160 and re.fullmatch(r'[^@\s]+@[^@\s]+',email))
+     check(type(trials)==list and 0<len(trials)==len(set(trials)) and all(t in c['trials'] for t in trials))
+     if role not in c['fees'] or d['fee']!=c['fees'][role]:return self.reply(dict(error='Fees changed. Reopen the form to review.'),409)
+     plan=d.get('payment_plan','full')
+     check(plan in ('full','partial') and (plan=='full' or d['fee']>0))
+     token_fee=TOKEN if plan=='partial' else 0
+     pid=uid(db.conn)
+     reg=db.execute('insert into registrations(player,name,phone,email,state,trials,role,fee,token_fee,payment_plan,payment,status,source) values(?,?,?,?,?,?,?,?,?,?,?,?,?) returning *',
+       (pid,name,phone,email,state,', '.join(trials),role,c['fees'][role],token_fee,plan,'Unpaid' if d['fee'] else 'Verified','New' if d['fee'] else 'Confirmed','Admin' if manual else 'Website')).fetchone()
+     audit(db,'Player added manually' if manual else 'Application created',pid,role+' · '+plan+' · ₹'+str(token_fee or d['fee']))
+     if manual and d.get('paid') is True:
+      record_payment(db,reg,{**d,'payment':'Verified'})
+     db.commit()
+     return self.reply(dict(player=pid))
+    now=time.time()
+    if post and path=='/api/login':
+     for key,expiry in list(sessions.items()):
+      if expiry<=now:sessions.pop(key,None)
+     ip=self.client_address[0]
+     attempts[ip]=[t for t in attempts.get(ip,[]) if now-t<60]
+     if len(attempts[ip])>=8:return self.reply(dict(error='Try again in one minute.'),429)
+     if d['user']!='admin123' or not secrets.compare_digest(digest(d['password'],row['salt']),row['secret']):
+      attempts[ip].append(now)
+      return self.reply(dict(error='Incorrect login.'),401)
+     token=secrets.token_urlsafe(32)
+     sessions[token]=now+28800
+     return self.reply({},cookie=token)
+    if sessions.get(token,0)<now:return self.reply(dict(error='Please sign in.'),401)
+    if not post and path in ('/api/dashboard','/api/revision'):
+     rev=db.execute('select coalesce(max(id),0) as rev from history').fetchone()['rev']
+     if path=='/api/revision':return self.reply(dict(rev=rev,version=c['version']))
+     pages=build.render({**c,'layouts':{}})
+     return self.reply(dict(config=c,token=TOKEN,pageImages={k:cms.page_images(v) for k,v in pages.items()},states=states,rev=rev,events=list(db.execute('select * from history order by id desc limit 250')),assets=assets(c),pages={k:fields(v) for k,v in pages.items()},players=[dict(r,**account(r)) for r in db.execute('select *,xmin::text as revision from registrations order by id desc')]))
+    if not post and path=='/api/result-template.xlsx':
+     return self.reply(results.template(db),kind='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    check(post)
+    if path=='/api/result-file':return self.reply(dict(rows=results.parse(d)))
+    if path=='/api/logout':
+     sessions.pop(token,None)
+     return self.reply({},cookie='')
+    if path=='/api/password':
+     check(len(d['password'])>=10 and secrets.compare_digest(digest(d['current'],row['salt']),row['secret']))
+     salt=secrets.token_hex(16)
+     db.execute('update settings set salt=?,secret=?',(salt,digest(d['password'],salt)))
+     sessions.clear()
+    elif path in ('/api/player','/api/verify','/api/archive','/api/edit','/api/manual-payment','/api/ground'):
+     manage(db,path,d,c,check)
+    elif path=='/api/delete':
+     check(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']))
+     deleted=db.execute("delete from registrations where archived and player=? and payment in ('Unpaid','Rejected') returning player",(d['player'],)).fetchone()
+     check(deleted)
+     db.execute("delete from history where player=?",(d['player'],))
+     audit(db,'Archived unpaid application deleted')
+    elif path=='/api/grading':results.save_rules(db,c,d)
+    elif path=='/api/results':results.save_results(db,c,d)
+    elif path=='/api/attendance':results.attendance(db,d)
+    elif path=='/api/merchant':
+     cms.require(d['version']==c['version'],'Site changed. Refresh and try again.')
+     cms.require(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']),'Incorrect admin password.')
+     cms.gateway(db,c,d)
+     c['version']+=1
+     db.execute('update settings set config=?',(json.dumps(c),))
+     audit(db,'Payment settings changed','',c['merchant']['upi'])
+    elif path in ('/api/config','/api/image','/api/remove-photo'):
+     if d['version']!=c['version']:return self.reply(dict(error='Site changed. Reload before saving.'),409)
+     if path=='/api/config':
+      for key in ('fees','trials','edits','slides','extra','info','questions','layouts'):c[key]=d.get(key,c[key])
+      cms.validate(db,c)
+      validate(c)
+     elif path=='/api/remove-photo':
+      name=d['name']
+      check(name in c['gallery'] and len(c['gallery'])>1)
+      c['gallery'].remove(name)
+      if name.startswith('photo-'):db.execute('delete from media where name=?',(name,))
+     else:
+      name=d['name']
+      if name=='new-gallery':
+       check(len(c['gallery'])<48)
+       name='photo-'+secrets.token_hex(8)+'.webp'
+       c['gallery'].append(name)
+      check(name in assets(c) or name in c['gallery'])
+      data=base64.b64decode(d['data'],validate=True)
+      kind='image/png' if data.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg' if data.startswith(b'\xff\xd8\xff') else 'image/webp' if data[0:4]==b'RIFF' and data[8:12]==b'WEBP' else None
+      check(kind)
+      db.execute('insert into media values(?,?,?) on conflict(name) do update set kind=excluded.kind,data=excluded.data',(name,kind,data))
+      c['images']=list(set(c['images']+[name.split('.')[0]]))
+     c['version']+=1
+     audit(db,'Site updated','',d.get('name',path) if path!='/api/config' else ', '.join(k for k in ('trials','edits','fees','slides','extra','info','questions','layouts') if c[k]!=json.loads(row['config']).get(k)))
+     db.execute('update settings set config=?',(json.dumps(c),))
+    else:return self.send_error(404)
+    db.commit()
+    self.reply(dict(ok=True))
+  except cms.Invalid as error:self.reply(dict(error=str(error)),400)
+  except (ValueError,TypeError,KeyError,AttributeError,IndexError):self.reply(dict(error='Check your details and try again.'),400)
+if __name__=='__main__':
+ from database import periodic_backup
+ threading.Thread(target=periodic_backup,daemon=True).start()
+ ThreadingHTTPServer(('',3000),Site).serve_forever()

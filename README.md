@@ -1,0 +1,70 @@
+# True Cricket Talent Hunt
+
+The Python application serves the public website, trial registration, payment status, results and the administration panel. It uses a private local PostgreSQL instance. GitHub Pages cannot run the Python server.
+
+## Run a clean checkout
+
+Use a Linux x86-64 machine, Python 3.12 and an ordinary non-root account. Keep the checkout in a short path for PostgreSQL's Unix socket. Run the commands from the repository root.
+
+```sh
+python -m pip install --target vendor -r requirements.txt
+python server.py
+```
+
+On first start, set a unique password when prompted. For unattended setup supply TCTH_ADMIN_PASSWORD through your hosting provider's secret store on first run. The login ID is admin123. Restarting with a different environment value does not change an existing password.
+
+Open http://localhost:3000/ for the site, /status/ for players and /admin/ for administration. The server listens on all interfaces. Use an isolated development machine or a protected network and HTTPS before exposing it. Do not serve the checkout as static files.
+
+A fresh database loads public site content from site.json. Later CMS edits live in PostgreSQL. No player records, private payment settings or credentials are included. Configure your receiving account in UPI settings and verify it before enabling checkout. The optional DB_FILE variable is for a trusted legacy SQLite import into a new installation only. Leave it unset for normal use.
+
+## Operations
+
+The PostgreSQL data directory is .pg. Keep its permissions at 0700. The original players.sqlite is a migration source only. Do not overwrite or delete .pg to reset the app. The server checks for a missing daily UTC backup on startup and hourly while running. The newest 14 custom format dumps are retained in .pg-backups on the same machine. Use pg_restore into a separate database to test recovery. Arrange offsite backup and a managed production database before public deployment.
+
+Change the initial administrator password under Password before wider use. The administrator can review UPI settings, turn off checkout, update site content and manage records. Sign out on shared devices. Player ID and mobile number grant access to a profile. They should be treated as private. There is no SMS verification or email delivery.
+
+## Registration options
+
+Full payment collects the role fee online. The player owes nothing at the ground. Partial payment collects a separate ₹199 token, with the entire role fee due at the ground. At the current rates the partial totals are ₹1,198 or ₹1,398. Both plans include one free T-shirt at the ground after approval. Role fees are stored per registration. Pre-existing registrations retain their original charges.
+
+In Registrations, open the player’s payment tab to record the ground receipt and T-shirt collection after approving the online payment. Verify the separate ground receipt before marking the balance paid. A full payment cannot be charged a ground fee. Changes appear on Payment Status. Keep the cash and bank records for reconciliation.
+
+The player guides at /policies/ cover the minimum age of 12, registration by guardians for players under 18, the selection process and individual refund review. Set a public support contact in Site settings. Until then, players are directed to their trial invitation.
+
+## Reconciliation
+
+A player gets a unique ID before payment. Look up existing player IDs under Registrations. A reference is a claim, not proof of credit. Use Payments to match the recipient, exact credited amount and 12-digit UTR against a successful entry in the receiving bank's own records. Never approve based on a screenshot alone. Use Decline for a mismatch. Approve and Decline act immediately. The submitted UTR is visible in the authenticated administrator panel only. Only approval completes a paid registration. Setting a fee to zero makes that role free. Manual review does not initiate transfers or refunds. Verify the configured receiving UPI ID and display name before accepting funds.
+
+Pending reviews cannot be archived. Archived profiles are disabled and can be restored. Only archived unpaid or rejected applications permit permanent deletion with password confirmation. Past backups expire separately.
+
+
+## Website controls
+
+Use Registrations → Add player for staff entries. In UPI settings add one row per receiving account and select a single active ID. An optional saved QR must match the active account’s UPI ID and have no fixed amount. Checkout always generates a new amount-specific QR and UPI link for the active ID. The server decodes uploaded QR images locally using Pillow and zxing-cpp. It checks the UPI payment address but cannot verify ownership or bank settlement.
+
+Site settings controls public registration, contact details, announcements and carousel timing. Homepage publishes 1–12 slides together. Use Custom pages for footer pages and Page editor for per-page photo overrides and additional sections. Photo uploads allow 2.5 MB per file. Save batches below 12 MB. Site changes appear on open pages after the next refresh check when no form is active.
+
+## Registrations and trial results
+
+Use Registrations → Add player to register a player. Choose the correct payment option and mark the displayed amount received only after confirming the funds. Click a row to edit the player or record a payment later. Payment methods include Cash, UPI, Bank transfer and Other. UPI requires a 12-digit reference. Keep the phone number current because it protects payment access. Submitted UPI payments must be approved or declined before a manual correction. An approved payment keeps its original amount through a role correction. Review the fee separately under Payment.
+
+Use Result Maker to enter a score out of 100, a manual grade, or both for a player who completed a trial. One registration has one result. Save draft keeps a result private and withdraws a previously published result. Result Check at /status/#result takes a 10-digit registered mobile number without OTP. Anyone with the number can see player names, grades and scores for published results. For shared numbers, multiple published results include the last two ID digits. Blank, archived and unpublished results remain private. Payment Status at /status/ takes the six digits, including leading zeroes, with or without TCTH. It displays the registered name and trial cities alongside payment and registration status.
+
+No grade boundaries are preconfigured. Add each minimum score and its grade, including a row for 0. The highest qualifying minimum wins. Auto-grade shown scores previews filtered players with a score and no manual override. Publish to apply the preview. Saving new boundaries alone leaves live results unchanged.
+
+Download the Excel roster in Result Maker. Fill Score and/or Grade on the first worksheet, then import the .xlsx or a UTF-8 .csv with matching headers. The spreadsheet reader uses openpyxl 3.1.5. Use values in place of formulas. Blank Score and Grade together skip a row. A filled Grade is a manual override. An imported row replaces the result for that ID. An unknown ID, duplicate, invalid score or stale revision stops the batch. Review the preview before publishing. Files are limited to 3 MB and 5,000 data rows per batch.
+
+
+## Attendance and reports
+
+In Attendance, choose a city, search for players, and mark them Present or Absent. Unmarked clears that city's entry. Apply to shown affects the filtered list. Save attendance commits the pending edits for the selected city together. Attendance changes are logged, and stale writes require a refresh. A registration with several trial cities has separate attendance for each city. The overview counts a player once if present in any registered city.
+
+Use the city, role and attendance filters in Registrations, Payments and Result Maker. With no city selected, attendance matches any of a player's trial cities. CSV exports contain the filtered records and include private data. Keep these files restricted to authorised staff.
+
+## City filters
+
+Use the trial city selector or a city button in Overview, Registrations, Payments or Result Maker. The selected city follows you between those screens during the session. The number on each city button is the registration count before other filters. Each player appears once in All cities and once in each city they chose. Overview's City comparison and its download cover every city. City row shortcuts open the matching registrations or results.
+
+More filters & saved views lets you combine dropdowns and registration dates (inclusive Indian calendar days). Views are stored by screen in this browser and exclude the search text. Reset filters shows all entries. Result counts, the results CSV and automatic grading use the displayed list. The Excel template covers all cities. When importing while a city is selected, include scores only for players currently shown.
+
+Run `python smoke_test.py` to test a separate temporary database, the admin login, the Excel template and both payment options for each role. This test makes no external payment requests.

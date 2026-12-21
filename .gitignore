@@ -1,0 +1,17 @@
+.pg*
+*.startup.lock
+*.sqlite*
+*.db
+*.dump
+*.log
+*.csv
+*.xlsx
+*.pem
+*.key
+.env*
+.venv/
+vendor/
+__pycache__/
+*.py[cod]
+scratch/
+*.zip

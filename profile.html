@@ -1,0 +1,15 @@
+<section class="player-area">
+<div class="lookup accessCard">
+<img class="accessLogo" src="/logo.svg" alt="True Cricket Talent Hunt">
+<h1 id="lookupTitle">Payment <em>status</em></h1>
+<p id="lookupIntro">Use your TCTH ID or its six digits to check your payment.</p>
+<div class="lookupSwitch" role="group" aria-label="Lookup mode">
+<button type="button" id="quickMode" aria-pressed="true">Payment Status</button>
+<button type="button" id="resultMode" aria-pressed="false">Result Check</button>
+</div>
+<form id="lookup">
+<label><span id="lookupLabel">TCTH registration ID</span><input name="player" autocomplete="off" required placeholder="TCTH123456 or 123456" maxlength="10" autocapitalize="characters" spellcheck="false"></label>
+<button type="submit">Check payment →</button>
+</form>
+<div id="quickResult" aria-live="polite" hidden></div></div>
+<div id="player" hidden></div><div id="message" role="alert"></div></section>
