@@ -14,7 +14,7 @@ def digest(p,s):
  return hashlib.pbkdf2_hmac('sha256',p.encode(),bytes.fromhex(s),600000).hex()
 from database import DB,init,uid
 from payments import TOKEN,account,merchant,manage,record_payment,audit,player_request,profile,quick_status
-import cms,results
+import cms,results,live_payments
 def initial_settings():
  password=os.environ.get('TCTH_ADMIN_PASSWORD','')
  if not password and not database.dsn and os.isatty(0):
@@ -180,13 +180,16 @@ class Site(SimpleHTTPRequestHandler):
    if isinstance(self,handler) and not database.dsn:
     raise database.SetupRequired(database.MISSING)
    ensure_ready()
-   if path=='/api/gateway':
+   if path in ('/api/gateway','/api/live-payments'):
     import gateway
     jar=SimpleCookie(self.headers.get('Cookie',''))
     token=jar['tcth'].value if 'tcth' in jar else ''
     with closing(DB()) as db,db:
      if not authenticated(db,token):return self.reply(dict(error='Please sign in.'),401)
      config=json.loads(db.execute('select config from settings').fetchone()['config'])
+     if path=='/api/live-payments':
+      check(not post)
+      return self.reply(live_payments.staff_view(db,config))
      return gateway.handle(self,db,config,post,d)
    # Static page and photo reads do not share mutable request state.
    with (lock if post else nullcontext()),closing(DB()) as db,db:
@@ -259,7 +262,7 @@ class Site(SimpleHTTPRequestHandler):
      rev=db.execute('select coalesce(max(id),0) as rev from history').fetchone()['rev']
      if path=='/api/revision':return self.reply(dict(rev=rev,version=c['version']))
      pages=build.render({**c,'layouts':{}})
-     return self.reply(dict(config=c,token=TOKEN,pageImages={k:cms.page_images(v) for k,v in pages.items()},states=states,rev=rev,events=list(db.execute('select * from history order by id desc limit 250')),assets=assets(c),pages={k:fields(v) for k,v in pages.items()},players=[dict(r,**account(r)) for r in db.execute('select *,xmin::text as revision from registrations order by id desc')]))
+     return self.reply(dict(config=c,token=TOKEN,pageImages={k:cms.page_images(v) for k,v in pages.items()},states=states,rev=rev,events=list(db.execute('select * from history order by id desc limit 250')),assets=assets(c),pages={k:fields(v) for k,v in pages.items()},players=[dict(r,**account(r)) for r in live_payments.dashboard_rows(db)]))
     if not post and path=='/api/result-template.xlsx':
      return self.reply(results.template(db),kind='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     check(post)
@@ -284,13 +287,20 @@ class Site(SimpleHTTPRequestHandler):
     elif path=='/api/grading':results.save_rules(db,c,d)
     elif path=='/api/results':results.save_results(db,c,d)
     elif path=='/api/attendance':results.attendance(db,d)
-    elif path=='/api/merchant':
+    elif path in ('/api/merchant','/api/provider'):
      cms.require(d['version']==c['version'],'Site changed. Refresh and try again.')
      cms.require(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']),'Incorrect admin password.')
-     cms.gateway(db,c,d)
+     if path=='/api/provider':
+      provider=d['provider']
+      cms.require(provider in ('direct','youpi') and type(d['enabled']) is bool,'Select a valid gateway.')
+      cms.require(c['merchant'].get('upi') or not d['enabled'],'Save a receiving account first.')
+      c['provider']=provider
+      c['merchant']['enabled']=d['enabled']
+     else:cms.gateway(db,c,d)
+     live_payments.validate_provider(db,c)
      c['version']+=1
      db.execute('update settings set config=?',(json.dumps(c),))
-     audit(db,'Payment settings changed','',c['merchant']['upi'])
+     audit(db,'Payment settings changed','',c.get('provider','direct')+' · '+('Enabled' if c['merchant']['enabled'] else 'Disabled')+' · '+c['merchant']['upi'])
     elif path in ('/api/config','/api/image','/api/remove-photo'):
      if d['version']!=c['version']:return self.reply(dict(error='Site changed. Reload before saving.'),409)
      if path=='/api/config':

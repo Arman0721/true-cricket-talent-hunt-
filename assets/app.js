@@ -185,7 +185,7 @@ if($('.rail')){
 if($('#lookup')){
  const holder=$('#player'),msg=$('#message'),lookup=$('#lookup')
  const safe=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
- let credentials,reviewTimer,lastProfile,recipient,amount,sequence=0
+ let credentials,reviewTimer,lastProfile,recipient,amount,payment_id,sequence=0
  const line=(k,v)=>'<div><small>'+safe(k)+'</small><strong>'+safe(v)+'</strong></div>'
  function tokenDetails(p){
   if(p.payment_plan==='legacy')return ''
@@ -197,7 +197,7 @@ if($('#lookup')){
   clearTimeout(reviewTimer)
   msg.textContent=''
   try{
-   const resp=await fetch(utr?'/payment':'/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,utr,recipient,amount})})
+   const resp=await fetch(utr?'/payment':'/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,utr,recipient,amount,payment_id})})
    const p=await resp.json()
    if(ticket!==sequence)return
    if(!resp.ok){
@@ -213,7 +213,7 @@ if($('#lookup')){
    reviewTimer=setTimeout(check,3000)
    const signature=JSON.stringify(p)
    if(watch&&lastProfile===signature)return
-   lastProfile=signature;recipient=p.upi;amount=p.online
+   lastProfile=signature;recipient=p.upi;amount=p.online;payment_id=p.payment_id
    $('.lookup').hidden=true;holder.hidden=false
    const paid=p.payment==='Verified',review=p.payment==='Under review',cancel=p.status==='Cancelled'
    holder.innerHTML='<div class="tag">Player centre</div><h1>'+safe(p.name)+'</h1><div class="profileLayout"><article><small>YOUR REGISTRATION ID</small><h3>'+safe(p.player)+'</h3><button id="copy">Copy ID</button> '+(!paid&&!review&&!cancel?'<button id="goPay">Go to payment ↓</button>':'')+'<p>Save this ID for payment status. Use your registered mobile number to check trial results.</p>'+
@@ -229,7 +229,7 @@ if($('#lookup')){
    else if(review)pay.innerHTML='<h3>Payment under review</h3>'+'<p>We will check the credit against the bank statement. Do not pay again. This page updates automatically.</p>'
    else if(p.can_submit===false)pay.innerHTML='<p>Online payments are paused. Keep your registration ID and check Payment Status later. Do not transfer money to any other account.</p>'
    else{
-    pay.innerHTML=(p.payment==='Rejected'?'<p class="warn">Payment declined. Check your bank record before submitting another reference. Do not pay twice.</p>':'')+(p.uri?'<img class="qr" alt="Scan to pay by UPI" src="'+(p.qrUrl||'data:image/png;base64,'+p.qr)+'">'+line('Recipient',p.payee)+line('UPI ID',p.upi)+(p.qrUrl?'<p>Enter '+money(p.online)+' if your app asks for the amount.</p>':'')+'<a class="btn payLink" href="'+safe(p.uri)+'">Pay with UPI →</a><ol><li>Scan the QR or open a supported UPI app such as Google Pay or PhonePe.</li><li>Check the recipient and '+money(p.online)+' in your app. Pay once only. Never share your PIN or OTP.</li><li>Open the successful transaction and copy its 12-digit UPI reference (UTR). Submit below for manual verification.</li></ol>':'<p>New payments are paused. If already paid, submit your reference below.</p>')+
+    pay.innerHTML=(p.provider==='youpi'?'<div class="youpiReceipt"><b>YouPI-PG · UPI checkout</b><small>PAYMENT ID</small><strong>'+safe(p.payment_id)+'</strong></div>':'')+(p.payment==='Rejected'?'<p class="warn">Payment declined. Check your bank record before submitting another reference. Do not pay twice.</p>':'')+(p.uri?'<img class="qr" alt="Scan to pay by UPI" src="'+(p.qrUrl||'data:image/png;base64,'+p.qr)+'">'+line('Recipient',p.payee)+line('UPI ID',p.upi)+(p.qrUrl?'<p>Enter '+money(p.online)+' if your app asks for the amount.</p>':'')+'<a class="btn payLink" href="'+safe(p.uri)+'">Pay with UPI →</a><ol><li>Scan the QR or open a supported UPI app such as Google Pay or PhonePe.</li><li>Check the recipient and '+money(p.online)+' in your app. Pay once only. Never share your PIN or OTP.</li><li>Open the successful transaction and copy its 12-digit UPI reference (UTR). Submit below for manual verification.</li></ol>':'<p>New payments are paused. If already paid, submit your reference below.</p>')+
     '<form id="proof"><label>UPI reference (UTR)<input name="utr" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" required placeholder="12 digits"></label><button>Submit for verification</button></form>'
     $('#proof').onsubmit=async e=>{
      e.preventDefault()

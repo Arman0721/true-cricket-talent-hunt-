@@ -74,21 +74,28 @@ function run(raw){
   const input=JSON.parse(raw)
   const session=input.reference
     ? repo.submitManualUtr(input.id,input.reference)
-    : repo.create({id:input.id,merchantId:'tcth-test',orderId:input.id,
+    : repo.create({id:input.id,merchantId:input.merchant,orderId:input.id,
         idempotencyKey:input.id,amountPaise:toPaise(input.amount),
         method:PaymentMethod.MANUAL_UPI,status:PaymentStatus.ACTIVE})
   return JSON.stringify({
     status:session.status,paise:String(session.amountPaise),
-    uri:buildUpiUri({payeeVpa:input.account,payeeName:'TCTH Test Only',
+    uri:buildUpiUri({payeeVpa:input.account,payeeName:input.payee,
         transactionRef:session.orderId,amountPaise:session.amountPaise})
   })
 }
 """
 
 
-def run(db, payment_id, amount, snapshot=None, reference=None):
+def run(db, payment_id, amount, snapshot=None, reference=None, *, merchant=None):
     import quickjs
 
+    account = merchant["upi"] if merchant else ACCOUNT
+    payee = merchant["name"] if merchant else "TCTH Test Only"
+    identity = "tcth-live" if merchant else "tcth-test"
+    if merchant and (
+        not account or account.lower().endswith("@invalid") or not payment_id.startswith("TCTHP")
+    ):
+        raise ValueError("An active receiving account is required")
     modules = load_modules(db)
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
@@ -115,12 +122,23 @@ def run(db, payment_id, amount, snapshot=None, reference=None):
         js.eval(modules + "\n" + BRIDGE)
         result = json.loads(
             js.get("run")(
-                json.dumps({"id": payment_id, "amount": amount, "account": ACCOUNT, "reference": reference})
+                json.dumps(
+                    {
+                        "id": payment_id,
+                        "amount": amount,
+                        "account": account,
+                        "payee": payee,
+                        "merchant": identity,
+                        "reference": reference,
+                    }
+                )
             )
         )
         row = dict(conn.execute("select * from payment_sessions where id=?", (payment_id,)).fetchone())
         if (
-            row["method"] != "MANUAL_UPI"
+            row["merchant_id"] != identity
+            or row["order_id"] != payment_id
+            or row["method"] != "MANUAL_UPI"
             or row["currency"] != "INR"
             or row["amount_paise"] != amount * 100
             or row["customer_utr"] != reference

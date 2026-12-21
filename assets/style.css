@@ -319,3 +319,5 @@ button.register:after{content:'→';font-family:Arial,sans-serif}
  #signup .plans input{width:13px;height:13px}
  #amount{font-size:11px}
 }
+.youpiReceipt{margin:18px 0;padding:15px 18px;border-left:4px solid var(--gold);border-radius:6px;background:#f5f4ee;color:#141414;overflow-wrap:anywhere}
+.youpiReceipt strong{display:block;font-size:14px}

@@ -61,13 +61,23 @@ def uid(conn):
  raise RuntimeError('Unable to reserve a registration ID')
 def request_tables(db):
  # Keep retry receipts and login limits across separate Vercel workers.
- if db.execute("select to_regclass('tcth_submissions') is not null and to_regclass('tcth_login_limits') is not null as done").fetchone()['done']:
+ if db.execute("select to_regclass('tcth_live_payments') is not null and to_regclass('tcth_submissions') is not null and to_regclass('tcth_login_limits') is not null as done").fetchone()['done']:
   return
  db.execute("""create table if not exists tcth_submissions(
    request_key text primary key, payload_hash text not null,
    player text not null references registrations(player) on delete cascade);
   create table if not exists tcth_login_limits(
    client_key text primary key, failures integer not null, expires_at timestamptz not null);
+  create table if not exists tcth_live_payments(
+   payment_id text primary key, player text not null references registrations(player) on update cascade on delete cascade,
+   provider text not null check(provider in ('direct','youpi')),
+   amount integer not null check(amount>0), upi text not null, payee text not null,
+   state text not null check(state in ('Open','Under review','Verified','Rejected','Superseded')),
+   utr text, uri text not null, snapshot jsonb, created timestamptz not null default now(),
+   updated timestamptz not null default now());
+  create index if not exists tcth_payment_player on tcth_live_payments(player,created desc);
+  create unique index if not exists tcth_payment_open on tcth_live_payments(player,provider,upi,amount) where state='Open';
+  alter table tcth_live_payments enable row level security;
   alter table tcth_submissions enable row level security;
   alter table tcth_login_limits enable row level security;""")
 

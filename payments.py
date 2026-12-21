@@ -1,6 +1,6 @@
 from cms import require
 import segno,io,base64,re,time,secrets
-from urllib.parse import urlencode,quote
+import live_payments
 from handbook import TOKEN
 
 def account(r):
@@ -42,15 +42,20 @@ def ground_update(db,r,d):
 merchant={'upi':'','name':'True Cricket Talent Hunt','enabled':False}
 def audit(db,action,player='',details=''):
  db.execute('insert into history(action,player,details) values(?,?,?)',(action,player,details))
-def profile(r,c):
+def profile(r,c,db):
  result={k:r[k] for k in ('name','player','trials','role','status','fee','payment')}
  result.update(account(r))
  result['schedule']=[dict(city=k,date=v['date'],venue=v['venue']) for k,v in c['trials'].items() if k in r['trials'].split(', ')]
  m=c['merchant']
  result['can_submit']=bool(m.get('upi'))
+ if not m['enabled'] and r['payment'] in ('Unpaid','Rejected'):
+  pending=db.execute("select payment_id,provider,upi from tcth_live_payments where player=? and amount=? and state='Open' order by created desc limit 1",(r['player'],result['online'])).fetchone()
+  if pending:result.update(pending)
+  else:result['can_submit']=False
  if m['enabled'] and result['can_submit'] and r['payment'] in ('Unpaid','Rejected') and not r['archived'] and r['status']!='Cancelled':
-  params=dict(pa=m['upi'],pn=m['name'],am=str(result['online'])+'.00',cu='INR',tn='Cricket trial '+str(r['id']))
-  uri='upi://pay?'+urlencode(params,quote_via=quote)
+  order=live_payments.open_order(db,r,c)
+  result.update(payment_id=order['payment_id'],provider=order['provider'])
+  uri=order['uri']
   output=io.BytesIO()
   segno.make_qr(uri,error='m').save(output,kind='png',scale=6)
   # The QR always encodes the exact online amount for this registration.
@@ -107,7 +112,9 @@ def player_request(site,db,path,d,c):
   attempts[key]=failures+[now]
   return site.reply(dict(error='Player ID or mobile number not recognised.'),403)
  if path=='/payment':
-  if d.get('recipient') and d['recipient']!=c['merchant']['upi']:
+  if not c['merchant']['enabled'] and not d.get('payment_id'):
+   return site.reply(dict(error='Online payments paused. Refresh to resume a previous payment.'),409)
+  if not d.get('payment_id') and d.get('recipient') and d['recipient']!=c['merchant']['upi']:
    return site.reply(dict(error='The receiving account changed. Do not pay again. Contact the organiser with your reference.'),409)
   if not c['merchant'].get('upi'):
    return site.reply(dict(error='No receiving account configured. Contact the organiser.'),409)
@@ -118,10 +125,12 @@ def player_request(site,db,path,d,c):
    return site.reply(dict(error='Refresh the profile and check your 12-digit UPI reference.'),400)
   if db.execute("select 1 from registrations where (utr=? and payment in ('Verified','Under review')) or (ground_method='UPI' and ground_ref=?)",(utr,utr)).fetchone():
    return site.reply(dict(error='Reference already submitted. Check your bank statement and contact the organiser.'),409)
-  r=db.execute("update registrations set payment='Under review',payment_method='UPI',receipt='',utr=?,payee=?,note='' where id=? returning *",(utr,c['merchant']['upi'],r['id'])).fetchone()
-  audit(db,'Reference submitted',r['player'],utr)
-  db.commit()
- return site.reply(profile(r,c))
+  attempt=live_payments.claim(db,r,c,d,utr)
+  r=db.execute("update registrations set payment='Under review',payment_method='UPI',receipt='',utr=?,payee=?,note='' where id=? returning *",(utr,attempt['upi'],r['id'])).fetchone()
+  audit(db,'Reference submitted',r['player'],utr+' · '+attempt['provider']+' · '+attempt['payment_id'])
+ info=profile(r,c,db)
+ db.commit()
+ return site.reply(info)
 def record_payment(db,r,p):
  require(not r['archived'] and r['payment']!='Under review','Review the submitted reference first.')
  payment=p['payment']
@@ -178,6 +187,7 @@ def manage(db,path,d,c,check):
    db.execute("update registrations set payment='Verified',verified=now(),note='',status='Confirmed' where id=?",(r['id'],))
   else:
    db.execute("update registrations set payment='Rejected',note='' where id=?",(r['id'],))
+  live_payments.decision(db,r,decision)
   audit(db,decision,pid,r['utr']+' · '+('Token ' if r['token_fee'] else '')+'₹'+str(r['token_fee'] or r['fee']))
  elif path=='/api/edit':
   name,phone,email,state=[d[k].strip() for k in ('name','phone','email','state')]

@@ -22,7 +22,7 @@ const paths=[
 ]
 const icon=i=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg>'
 let dashboardRequest=0
-let data,c,tab=0,page='/',timer,dirty=false,busy=false
+let data,c,tab=location.hash==='#upi'?3:0,page='/',timer,dirty=false,busy=false
 const updates='BroadcastChannel' in window?new BroadcastChannel('tcth-live'):null
 const refreshLogo=()=>document.querySelectorAll('.brand img,.accessLogo').forEach(i=>i.src='/logo.svg?v='+c.version)
 function toggleMenu(open){
@@ -133,7 +133,7 @@ $('#login form').onsubmit=async e=>{
  btn.disabled=true
  try{
  await request('login',Object.fromEntries(new FormData(e.target)))
- e.target.reset();await load()
+ e.target.reset();if(location.hash==='#upi')tab=3;await load()
  }catch(error){
   if(error.status!==503)toast(error.message)
  }finally{btn.disabled=!$('#loginIssue').hidden}
@@ -208,7 +208,7 @@ function overview(){
 }
 function players(){
  const rows=data.players.filter(r=>r.archived===(tab===8))
- const cols=['player','source','name','phone','email','state','trials','role','payment_plan','fee','ground_fee','token_fee','online','total','received','ground','ground_paid_at','ground_method','ground_ref','shirt','shirt_at','payment','payment_method','receipt','payee','utr','verified','status','created']
+ const cols=['player','source','name','phone','email','state','trials','role','payment_plan','fee','ground_fee','token_fee','online','total','received','ground','ground_paid_at','ground_method','ground_ref','shirt','shirt_at','payment','provider','payment_id','payment_method','receipt','payee','utr','verified','status','created']
  work.innerHTML='<section><div class="toolbar">'+(tab===1?'<button id="manualAdd">+ Add player</button>':'')+'<button id="refresh">Refresh</button><button class="secondary" id="export">Export CSV</button></div><div class="cols"><input id="filter" placeholder="Search ID, UTR, name, phone, city…" aria-label="Search players"><select aria-label="Payment filter" id="filterPay">'+select(['All payments','Under review','Unpaid','Verified','Rejected'],tab===2&&rows.some(r=>r.payment==='Under review'&&(!selectedCity||citiesFor(r).includes(selectedCity)))?'Under review':'All payments')+'</select></div>'+commonFilters(rows)+'<div class="sectionTitle filterSummary"><p id="total"></p><button id="clearFilters">Reset filters</button></div><div class="scroll"></div></section>'
  if($('#manualAdd'))$('#manualAdd').onclick=addPlayer
  const filtered=()=>{
@@ -310,6 +310,7 @@ function paymentEditor(r){
  const ref=r.utr||r.receipt
  const info=groundEditor(r)+(r.token_fee?'<h3>Registration token · '+currency(r.token_fee)+'</h3>':'')+((ref||r.verified||r.payment_method)?'<div class="paymentInfo">'+
  (ref?'<strong>'+esc(r.utr?'UPI reference':r.payment_method+' receipt')+' · '+esc(ref)+'</strong>':'')+
+ (r.payment_id?'<div class="orderId">'+(r.provider==='youpi'?'YouPI-PG':'Direct UPI')+' · '+esc(r.payment_id)+'</div>':'')+
  (r.payee?'<div>Receiving UPI ID · '+esc(r.payee)+'</div>':'')+
  (r.verified?'<div>Approved '+esc(r.verified.slice(0,16))+' UTC</div>':'')+'</div>':'')
  if(r.archived)return info
@@ -425,8 +426,32 @@ function accountCard(account={},active=false){
  return item
 }
 function gateway(){
- work.innerHTML='<form id="bank"><div class="sectionTitle"><h2>Receiving accounts</h2><button type="button" id="addVendor">+ Add vendor / UPI</button></div><p>Use a separate row for each UPI ID, including additional IDs for the same vendor. Only the selected account is shown to players. A saved QR must match the account ID. Each checkout generates its own QR with the selected amount.</p><div id="accounts"></div><label><input name="enabled" type="checkbox" '+(c.merchant.enabled?'checked':'')+'> Accept UPI payments</label>'+input('password','Confirm admin password','','password','required autocomplete="current-password"')+'<button type="submit">Save payment settings</button></form>'
- work.insertAdjacentHTML('afterbegin','<section class="gatewayVendor"><div class="sectionTitle"><h2>Payment gateways</h2><a href="/gateway/admin/">Gateway admin ↗</a></div><div class="sectionTitle"><strong>Direct UPI · '+esc(c.merchant.vendor||c.merchant.name)+'</strong><span>'+(c.merchant.enabled?'Live':'Paused')+'</span></div><div class="sectionTitle"><strong>YouPI-PG</strong><span>Test only · Live pending</span></div><p>Test references are kept separate from player payments.</p><a href="/gateway/">Open test checkout →</a></section>')
+ work.innerHTML='<form id="bank"><div class="sectionTitle"><h2>Receiving accounts</h2><button type="button" id="addVendor">+ Add vendor / UPI</button></div><p>Use a separate row for each UPI ID, including additional IDs for the same vendor. Only the selected account is shown to players. A saved QR must match the account ID. Each checkout generates its own QR with the selected amount.</p><div id="accounts"></div><label><input name="enabled" type="checkbox" '+(c.merchant.enabled?'checked':'')+'> Accept UPI payments through the selected gateway</label>'+input('password','Confirm admin password','','password','required autocomplete="current-password"')+'<button type="submit">Save payment settings</button></form>'
+ const current=c.provider||'direct'
+ const vendor=(id,name,description)=>{
+  const active=current===id&&c.merchant.enabled
+  return '<div class="vendorLine"><div><strong>'+name+'</strong><span class="'+(active?'on':'')+'">'+(active?'Enabled':'Disabled')+'</span><p>'+description+'</p></div><button name="provider" value="'+id+'" class="'+(active?'secondary':'')+'">'+(active?'Disable':'Enable')+'</button></div>'
+ }
+ work.insertAdjacentHTML('afterbegin','<form id="gateSwitch" class="gatewayVendor"><div class="sectionTitle"><h2>Payment gateways</h2><a href="/gateway/admin/">Gateway admin ↗</a></div>'+
+  '<p>New payments go to <b>'+esc(c.merchant.upi||'the account you save below')+'</b>. Only one gateway can be enabled at a time.</p>'+
+  vendor('direct','Direct UPI','Original QR and UPI app checkout.')+
+  vendor('youpi','YouPI-PG','Reference-based checkout with a unique payment ID.')+
+  '<p>Verify credits in your bank statement before approval. Switching gateways keeps all saved receiving accounts and previous payments.</p>'+
+  input('password','Admin password to change gateway','','password','required autocomplete="current-password"')+
+  '<div class="vendorLinks"><a href="/gateway/admin/">Review live payments →</a> <a href="/gateway/">Test checkout ↗</a></div></form>')
+ $('#gateSwitch').onsubmit=async e=>{
+  e.preventDefault()
+  const button=e.submitter
+  if(!button||button.disabled)return
+  const provider=button.value, enabled=!(current===provider&&c.merchant.enabled)
+  if(!confirm(enabled?'Enable '+(provider==='youpi'?'YouPI-PG':'Direct UPI')+' for new payments? This switches off the other gateway.':'Pause new online payments? Existing payments stay available for review.'))return
+  const buttons=e.target.querySelectorAll('button')
+  buttons.forEach(b=>b.disabled=true)
+  try{
+   await request('provider',{provider,enabled,password:e.target.elements.password.value,version:c.version})
+   await load();toast(enabled?'Gateway enabled':'Online payments paused')
+  }finally{buttons.forEach(b=>b.disabled=false)}
+ }
  c.accounts.forEach(a=>accountCard(a,a.upi===c.merchant.upi))
  $('#addVendor').onclick=()=>{dirty=true;accountCard().querySelector('[name=vendor]').focus()}
  $('#bank').onsubmit=async e=>{
@@ -446,7 +471,7 @@ function gateway(){
 }
 function paymentCards(list){
  const area=$('.scroll')
- area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>UPI reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving UPI ID<br><b>'+esc(r.payee)+'</b></p>'+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
+ area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>UPI reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving UPI ID<br><b>'+esc(r.payee)+'</b></p>'+(r.payment_id?'<p class="orderId">'+(r.provider==='youpi'?'YouPI-PG':'Direct UPI')+' · '+esc(r.payment_id)+'</p>':'')+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
  area.querySelectorAll('[data-decision]').forEach(button=>button.onclick=async()=>{
  const item=list.find(r=>r.id===Number(button.dataset.id))
  const buttons=button.parentElement.querySelectorAll('button')

@@ -1,6 +1,7 @@
 'use strict'
 const $=id=>document.getElementById(id)
 const admin=location.pathname.replace(/\/$/,'')==='/gateway/admin'
+const live=admin&&new URLSearchParams(location.search).get('mode')!=='test'
 const money=n=>'₹'+Number(n).toLocaleString('en-IN')
 const time=s=>new Date(s).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})
 let data,plan='full',key,receipt,busy=false,generation=0
@@ -8,6 +9,21 @@ $(admin?'manage':'shop').setAttribute('aria-current','page')
 if(admin){
  document.querySelector('h1').innerHTML='Gateway <em>admin</em>'
  document.querySelector('.banner p').textContent='Review simulated UPI references. Decisions here only affect the sandbox.'
+}
+if(live){
+ document.title='Live payments | True Cricket Talent Hunt'
+ document.querySelector('.banner .label').innerHTML='<i></i> Player payments'
+ document.querySelector('.banner p').textContent='Compare each UTR, recipient and amount with the bank statement. Approval confirms the player’s registration.'
+ document.querySelector('#login button').textContent='Sign in to review →'
+ document.querySelector('#access section').innerHTML='<div class="label">Live payments</div><h2>Payment review</h2><ol><li>Match the payment ID and UPI reference.</li><li>Check the credit in the receiving bank account.</li><li>Approve or decline the reference. The player sees the updated status.</li></ol>'
+ document.querySelector('.provider .label').textContent='Player checkout · Manual verification'
+ document.querySelector('.provider .actions').innerHTML='<a class="btn" href="/admin/#upi">UPI settings →</a><a href="/gateway/admin/?mode=test">Test history ↗</a>'
+ document.querySelector('.ledger h2').textContent='Player payments'
+ document.querySelector('.ledger > small').textContent='Latest 500 payments · Pending reviews first · India Standard Time'
+ $('search').placeholder='Search player, ID or UTR'
+ $('search').setAttribute('aria-label','Search player payments')
+ $('filter').lastElementChild.remove()
+ document.querySelector('footer span').textContent='Live payments · Bank verification required'
 }
 function show(section){
  for(const id of ['access','dashboard','checkout','loading'])$(id).hidden=id!==section
@@ -22,7 +38,7 @@ function reset(){
  generation++
  data=null
  receipt=null
- $('rows').replaceChildren()
+ $('rows').replaceChildren();$('revision').textContent='';$('metrics').replaceChildren()
  $('qr').removeAttribute('src')
  $('receipt').hidden=true
  $('empty').hidden=false
@@ -47,7 +63,7 @@ async function action(button,fn){
 async function load(){
  const ticket=++generation
  const selected=admin?'':new URLSearchParams(location.search).get('payment')
- const result=await request(null,selected?'gateway?payment='+encodeURIComponent(selected):'gateway')
+ const result=await request(null,live?'live-payments':selected?'gateway?payment='+encodeURIComponent(selected):'gateway')
  if(!result||ticket!==generation)return
  data=result
  show(admin?'dashboard':'checkout')
@@ -139,29 +155,48 @@ function cell(value,sub){
  div.append(element('b',value),element('small',sub));return div
 }
 function render(){
+ if(live){
+  $('health').textContent=data.enabled?(data.provider==='youpi'?'YouPI-PG enabled':'Direct UPI enabled'):'Online payments paused'
+  $('revision').textContent='Receiving UPI ID · '+(data.upi||'No account configured')
+ }else{
  $('health').textContent=data.paused?'Testing paused':'Sandbox enabled'
- $('revision').textContent='YouPI '+data.revision+' · '+(data.ready?'Core loaded':'Loads on first test')+' · Live activation pending'
+ $('revision').textContent='YouPI '+data.revision+' · '+(data.ready?'Core loaded':'Loads on first test')+' · Simulated payments only'
  $('pause').textContent=data.paused?'Resume testing':'Pause testing'
- $('metrics').replaceChildren(...['All tests','Under review','Approved','Declined'].map((name,i)=>{
+ }
+ $('metrics').replaceChildren(...[live?'Payments':'All tests','Under review','Approved','Declined'].map((name,i)=>{
   const item=element('div',name,'metric')
   item.append(element('b',data.rows.filter(r=>!i||r.state===name).length));return item
  }))
  const query=$('search').value.toLowerCase().trim(),filter=$('filter').value
- const rows=data.rows.filter(r=>(!filter||filter===r.state)&&[r.id,r.role,r.reference].join(' ').toLowerCase().includes(query))
+ const rows=data.rows.filter(r=>(!filter||filter===r.state)&&[r.id,r.role,r.reference,r.name,r.player,r.upi,r.provider].join(' ').toLowerCase().includes(query))
  $('rows').replaceChildren(...rows.map(row=>{
   const entry=element('article','','entry'),badge=element('span',row.state,'pill')
   badge.dataset.state=row.state
+  if(live){
+   const player=cell(row.name,row.player+' · '+row.role)
+   const details=cell(row.provider==='youpi'?'YouPI-PG':'Direct UPI',row.id)
+   details.append(element('small',time(row.created)))
+   const receipt=cell(money(row.amount)+(row.plan==='partial'?' token':''),row.reference?'UTR '+row.reference:'No reference')
+   receipt.append(element('small',row.upi))
+   entry.append(player,details,receipt,badge)
+  }else{
   const link=element('a',row.id)
   link.href='/gateway/?payment='+encodeURIComponent(row.id)
   const identity=cell('',time(row.created))
   identity.firstChild.append(link)
   entry.append(identity,cell(row.role,row.plan==='partial'?'Token':'Full payment'),
                cell(money(row.amount),row.reference),badge)
+  }
   if(row.state==='Under review'){
    const buttons=element('div','','actions')
    for(const name of ['Approve','Decline']){
     const btn=element('button',name,name==='Decline'?'plain':'')
     btn.onclick=()=>action(btn,async()=>{
+     if(live){
+      if(!confirm(name+' '+money(row.amount)+' for '+row.name+'? Check the bank credit against UTR '+row.reference+' first.'))return
+      if(await request({id:row.reg_id,revision:row.revision,utr:row.reference,decision:name==='Approve'?'Verified':'Rejected'},'verify'))await load()
+      return
+     }
      if(await request({action:name.toLowerCase(),id:row.id,reference:row.reference}))await load()
     })
     buttons.append(btn)
@@ -170,10 +205,10 @@ function render(){
   }
   return entry
  }))
- if(!rows.length)$('rows').append(element('p',data.rows.length?'No matching test payments.':'No tests yet. Choose New test to try a payment.'))
+ if(!rows.length)$('rows').append(element('p',data.rows.length?'No matching payments.':live?'No player payments yet. New checkouts will appear here.':'No tests yet. Choose New test to try a payment.'))
 }
 $('filter').onchange=render;$('search').oninput=render
-$('pause').onclick=e=>action(e.currentTarget,async()=>{
+if(!live)$('pause').onclick=e=>action(e.currentTarget,async()=>{
  if(await request({action:'pause',paused:!data.paused}))await load()
 })
 $('refresh').onclick=e=>action(e.currentTarget,load)

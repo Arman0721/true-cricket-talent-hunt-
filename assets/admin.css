@@ -385,3 +385,12 @@ div[role=status]{position:fixed;bottom:22px;right:20px;color:white;padding:18px;
 .gatewayVendor .sectionTitle{flex-wrap:wrap;padding:12px 0;border-bottom:1px solid #ddd}
 .gatewayVendor span{font-weight:800;background:#fff1bd;border-radius:5px;padding:5px 9px;font-size:12px}
 .gatewayVendor strong{overflow-wrap:anywhere}
+.gatewayVendor{overflow-wrap:anywhere}
+.gatewayVendor .vendorLine,.gatewayVendor .vendorLinks{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.gatewayVendor .vendorLine{padding:16px 0;border-bottom:1px solid var(--line)}
+.gatewayVendor .vendorLine span{display:inline-block;margin:0 8px}
+.gatewayVendor .vendorLine span.on{background:#dff5e7;color:#155e33}
+.gatewayVendor .vendorLine p{margin:8px 0 0}
+.gatewayVendor .vendorLinks{margin:16px 0 0}
+.gatewayVendor input{max-width:400px}
+.orderId{overflow-wrap:anywhere}

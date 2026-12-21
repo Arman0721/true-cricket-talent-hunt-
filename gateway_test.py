@@ -56,7 +56,7 @@ def exercise(base, password):
         page.wait_for_selector("#start")
         old = ctx.request.get(base + "/api/dashboard").json()
         assert not rows()
-        admin.goto(base + "/gateway/admin/")
+        admin.goto(base + "/gateway/admin/?mode=test")
         admin.wait_for_selector("#pause")
         admin.click("#pause")
         admin.get_by_text("Resume testing").wait_for()
