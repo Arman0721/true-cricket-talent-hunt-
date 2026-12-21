@@ -4,6 +4,8 @@ The Python application serves the public website, trial registration, payment st
 
 ## Deploy on Vercel
 
+The original host `true-cricket-talent-hunt.vercel.app` temporarily redirects to the same path on `true-cricket-talent-hunt-hg7f.vercel.app`, the production deployment connected to Neon. The rule in `vercel.json` applies only to the original host. Manage database and checkout settings on the destination project. If moving back, verify the original project's database connection on its deployment URL before removing the redirect.
+
 1. Import the repository root with Python auto-detection. Leave the build command and output directory at their defaults. Vercel loads the top-level `handler` class from `server.py`. The images, styles and scripts are in `assets/` so the handler can serve CMS overrides at the same URLs.
 2. Connect a dedicated PostgreSQL database through Vercel Storage (for example Neon). In Settings → Environment Variables, set `DATABASE_URL` or `POSTGRES_URL` to its provider-supplied connection string with TLS. Prefer a pooled URL. The role needs permission to create and update tables. Keep production data separate from preview deployments.
 3. Set `TCTH_ADMIN_PASSWORD` to a unique secret of at least 12 characters for the first start. Use the production environment for production secrets. Keep credentials out of Git. Redeploy after setting the variables.

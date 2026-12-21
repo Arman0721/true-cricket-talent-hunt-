@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/:path(.*)",
+      "has": [
+        { "type": "host", "value": "true-cricket-talent-hunt.vercel.app" }
+      ],
+      "destination": "https://true-cricket-talent-hunt-hg7f.vercel.app/:path",
+      "permanent": false
+    }
+  ]
+}
