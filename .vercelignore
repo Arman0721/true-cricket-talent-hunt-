@@ -9,3 +9,4 @@ requirements-local.txt
 vercel_test.py
 production_test.py
 browser_test.py
+gateway_test.py

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Payment gateway | True Cricket Talent Hunt</title>
+<link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/brand.css"><link rel="stylesheet" href="/gateway.css">
+<script src="/gateway.js" defer></script>
+</head>
+<body>
+<header><div class="wrap">
+<a class="brand" href="/" aria-label="True Cricket Talent Hunt"><img src="/logo.svg" alt="True Cricket Talent Hunt"></a>
+<nav aria-label="Gateway"><a id="shop" href="/gateway/">Test checkout</a><a id="manage" href="/gateway/admin/">Gateway admin</a></nav>
+<button class="plain" id="exit" hidden>Sign out</button>
+</div></header>
+<main>
+<section class="banner"><div class="wrap">
+<div class="label"><i></i> YouPI-PG &nbsp; / &nbsp; Test mode</div>
+<h1>Trial <em>checkout</em></h1>
+<p>Try the UPI payment flow with a sample reference. No money moves and no player registration is created.</p>
+</div></section>
+<div class="wrap surface">
+<p id="message" role="alert" hidden></p>
+<div id="loading" role="status">Opening the test environment…</div>
+<div id="access" class="split" hidden>
+<form class="card" id="login">
+<h2>Admin sign in</h2>
+<p>Use your True Cricket Talent Hunt admin account.</p>
+<label>Admin ID<input required name="user" autocomplete="username"></label>
+<label>Password<input required name="password" type="password" autocomplete="current-password"></label>
+<button class="wide">Sign in to test →</button>
+</form>
+<section class="card"><div class="label">Sandbox guide</div><h2>How testing works</h2>
+<ol><li>Choose a playing role and payment option.</li><li>Generate a test QR and submit the sample reference.</li><li>Approve or decline it in Gateway admin. Return to checkout to see the result.</li></ol>
+<a href="/status/">Looking for your player payment? Check status →</a></section></div>
+<div id="checkout" class="split" hidden>
+<section class="card"><div class="label">01 &nbsp; / &nbsp; Trial details</div>
+<h2>Choose your payment</h2>
+<label>Playing role<select id="role"></select></label>
+<div class="plans"><button id="full" aria-pressed="true">Full payment<strong></strong></button><button id="partial" aria-pressed="false">Token payment<strong></strong></button></div>
+<p id="explain"></p>
+<dl><div><dt>Due at the ground</dt><dd id="ground"></dd></div><div><dt>Total cost</dt><dd id="total"></dd></div></dl>
+<button class="wide" id="start"></button></section>
+<section class="card ticket"><div class="label">02 &nbsp; / &nbsp; YouPI-PG</div>
+<div id="empty"><div class="placeholder" aria-hidden="true">₹</div><h2>Ready for a test</h2><p>Your test QR and sample UPI reference will appear here.</p></div>
+<div hidden id="receipt">
+<h2 id="receiptTitle"></h2><p id="paymentId"></p>
+<div id="scan"><img id="qr" alt="Test QR only"><p><b>Test only. Do not scan or pay.</b></p></div>
+<dl><div><dt>Sample reference</dt><dd id="reference"></dd></div><div><dt>Test status</dt><dd id="state"></dd></div></dl>
+<button class="wide" id="submit">Submit test reference →</button>
+<p id="hint"></p><a href="/gateway/admin/" target="_blank" rel="noopener">Review in Gateway admin ↗</a>
+</div></section></div>
+<div id="dashboard" hidden>
+<section class="card row provider"><div><div class="label">YouPI-PG &nbsp; / &nbsp; Manual UPI</div><h2 id="health"></h2><p id="revision"></p></div>
+<div class="actions"><button class="plain" id="pause"></button><a href="/gateway/" class="btn">New test →</a></div></section>
+<div class="metrics" id="metrics"></div>
+<section class="card ledger"><div class="row"><h2>Test payments</h2><button class="plain" id="refresh">Refresh ↻</button></div>
+<div class="filters"><input type="search" id="search" placeholder="Search payment ID, role or reference" aria-label="Search test payments">
+<select id="filter" aria-label="Filter by status"><option value="">All statuses</option><option>Under review</option><option>Approved</option><option>Declined</option><option>Active</option><option>Expired</option></select></div>
+<div id="rows"></div>
+<small>Latest 100 test payments · Times shown in India Standard Time</small></section>
+</div>
+<footer><a href="/admin/">← TCTH admin</a><span>Test data only &nbsp; / &nbsp; Live payments unchanged</span></footer>
+</div></main></body></html>

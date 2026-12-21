@@ -426,6 +426,7 @@ function accountCard(account={},active=false){
 }
 function gateway(){
  work.innerHTML='<form id="bank"><div class="sectionTitle"><h2>Receiving accounts</h2><button type="button" id="addVendor">+ Add vendor / UPI</button></div><p>Use a separate row for each UPI ID, including additional IDs for the same vendor. Only the selected account is shown to players. A saved QR must match the account ID. Each checkout generates its own QR with the selected amount.</p><div id="accounts"></div><label><input name="enabled" type="checkbox" '+(c.merchant.enabled?'checked':'')+'> Accept UPI payments</label>'+input('password','Confirm admin password','','password','required autocomplete="current-password"')+'<button type="submit">Save payment settings</button></form>'
+ work.insertAdjacentHTML('afterbegin','<section class="gatewayVendor"><div class="sectionTitle"><h2>Payment gateways</h2><a href="/gateway/admin/">Gateway admin ↗</a></div><div class="sectionTitle"><strong>Direct UPI · '+esc(c.merchant.vendor||c.merchant.name)+'</strong><span>'+(c.merchant.enabled?'Live':'Paused')+'</span></div><div class="sectionTitle"><strong>YouPI-PG</strong><span>Test only · Live pending</span></div><p>Test references are kept separate from player payments.</p><a href="/gateway/">Open test checkout →</a></section>')
  c.accounts.forEach(a=>accountCard(a,a.upi===c.merchant.upi))
  $('#addVendor').onclick=()=>{dirty=true;accountCard().querySelector('[name=vendor]').focus()}
  $('#bank').onsubmit=async e=>{

@@ -159,6 +159,8 @@ class Site(SimpleHTTPRequestHandler):
  def dispatch(self,post):
   try:
    path=urlsplit(self.path).path
+   if not post and path.rstrip('/') in ('/gateway','/gateway/admin'):
+    return self.reply(Path('gateway.html').read_bytes(),kind='text/html;charset=utf-8')
    # Bundled scripts, styles and fonts have no database overrides.
    if not post and re.fullmatch(r'/[a-zA-Z0-9-]+[.](js|css|ttf|txt)',path):
     self.static_file=True
@@ -178,6 +180,14 @@ class Site(SimpleHTTPRequestHandler):
    if isinstance(self,handler) and not database.dsn:
     raise database.SetupRequired(database.MISSING)
    ensure_ready()
+   if path=='/api/gateway':
+    import gateway
+    jar=SimpleCookie(self.headers.get('Cookie',''))
+    token=jar['tcth'].value if 'tcth' in jar else ''
+    with closing(DB()) as db,db:
+     if not authenticated(db,token):return self.reply(dict(error='Please sign in.'),401)
+     config=json.loads(db.execute('select config from settings').fetchone()['config'])
+     return gateway.handle(self,db,config,post,d)
    # Static page and photo reads do not share mutable request state.
    with (lock if post else nullcontext()),closing(DB()) as db,db:
     # Guard read-modify-write operations across separate function instances.

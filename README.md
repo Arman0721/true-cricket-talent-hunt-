@@ -106,3 +106,13 @@ The production regression suite submits synthetic forms concurrently, decodes ge
 On release, confirm the live recipient in UPI Settings and check the bank statement before approving any reference. A submitted UTR alone does not establish payment. Keep the admin password unique, review the published-results privacy settings with players, and verify the database provider's restore window before opening registrations.
 
 For optional browser coverage, install Playwright with `python -m pip install playwright`, then run `python -m playwright install chromium` and `python browser_test.py`. Set `CHROMIUM_PATH` to use an existing Chromium executable. This checks internal pages at two viewport widths, registration from each status tab, and a delayed dashboard response after logout.
+
+## Vercel gateway sandbox
+
+Open `/gateway/` for a sample checkout or `/gateway/admin/` to review a test. Both use the existing TCTH admin session. **UPI settings → Payment gateways** keeps direct UPI as the live provider. YouPI-PG remains test-only. Pausing it does not change real registration or payment settings.
+
+The sandbox runs the manual UPI session repository, money, UPI URI and state transition modules from [YouPI-PG 405327c](https://github.com/youpi-pg/YouPI-PG/tree/405327c27d78ae9d0dccdb1e2d2426cefc359477) in QuickJS. On first authenticated test, the adapter reads the sibling clone or retrieves those files from the pinned GitHub revision. It verifies each SHA-256 digest before use. A private PostgreSQL table caches verified modules across cold starts. If a component cannot be verified, checkout fails closed. Only the one synthetic session is supplied to the JavaScript repository via in-memory SQLite. Three separate RLS-enabled PostgreSQL tables store module cache, test controls, and locked session snapshots and decisions. No sandbox action writes to player registrations or live receiving accounts.
+
+The sample VPA is invalid. Never send funds. Each test QR expires after five minutes. The dashboard lists the latest 100 tests with links to reopen them. Up to 20 new attempts can be created per rolling 24 hours. Only a sample reference in manual review can receive an admin decision. Decisions are simulations, not proof of bank settlement.
+
+Run `python gateway_test.py` with the same prerequisites as the browser checks. Set `GATEWAY_REMOTE_TEST=1` to test pinned downloads instead of the sibling clone. This adapter does not run the upstream Node server, hosted OTP, background observers, webhook workers or bank reconciliation. A real-money rollout remains pending separate persistent infrastructure, security, compliance and licensing review, and end-to-end settlement and refund testing.
