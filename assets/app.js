@@ -236,11 +236,12 @@ if($('#lookup')){
   code.name=result?'phone':'player'
   code.autocomplete=result?'tel-national':'off'
   code.inputMode=result?'numeric':'text'
-  code.pattern=result?'[6-9][0-9]{9}':'(?:[Tt][Cc][Tt][Hh])?[0-9]{6}'
+  code.maxLength=result?10:20
+  code.pattern=result?'[6-9][0-9]{9}':'(?:[Tt][Cc][Tt][Hh])?[0-9]{6}|[Tt][Cc][Tt]-[0-9A-Fa-f]{16}'
   code.placeholder=result?'10-digit mobile number':'TCTH123456 or 123456'
-  code.title=result?'Enter your registered 10-digit mobile number.':'Enter TCTH and six digits, or just the six digits.'
-  $('#lookupLabel').textContent=result?'Registered mobile number':'TCTH registration ID'
-  $('#lookupIntro').textContent=result?'Enter the mobile number used at registration to see your trial result.':'Use your TCTH ID or its six digits to check your payment.'
+  code.title=result?'Enter your registered 10-digit mobile number.':'Enter a full registration ID or the six digits of your TCTH ID.'
+  $('#lookupLabel').textContent=result?'Registered mobile number':'Registration ID'
+  $('#lookupIntro').textContent=result?'Enter the mobile number used at registration to see your trial result.':'Enter your TCTH ID, its six digits or your original TCT- ID.'
   submit.textContent=result?'Check result →':'Check payment →'
  }
  $('#quickMode').onclick=()=>mode(false)

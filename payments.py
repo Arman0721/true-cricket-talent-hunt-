@@ -85,7 +85,7 @@ def quick_status(site,db,d,trial=False):
    for item,row in zip(results,matches):item['ending']=row['player'][-2:]
   return site.reply(dict(results=results))
  code=d.get('player','').strip().upper()
- require(re.fullmatch(r'(?:TCTH)?[0-9]{6}',code),'Enter your TCTH ID or its six digits.')
+ require(re.fullmatch(r'(?:TCTH)?[0-9]{6}|TCT-[A-F0-9]{16}',code),'Enter your complete registration ID or the six digits of your TCTH ID.')
  if re.fullmatch(r'[0-9]{6}',code):code='TCTH'+code
  row=db.execute('select name,trials,payment,status,fee,payment_plan,token_fee,ground_paid_at,shirt_at from registrations where player=? and not archived',(code,)).fetchone()
  if not row:

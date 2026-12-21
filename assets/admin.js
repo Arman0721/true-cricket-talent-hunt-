@@ -185,7 +185,7 @@ function overview(){
    const {route,index,scope,openCity}=b.dataset
    if(openCity)selectedCity=openCity
    navigate(+route)
-   if(+index>1){$('#filterPay').value='Verified';$('#filterPay').onchange()}
+   if(+index>=1){$('#filterPay').value=+index===1?'Under review':'Verified';$('#filterPay').onchange()}
    if(scope){
     const el=+route===15?$('#resultFilter'):$('#filterPay')
     el.value=scope;el.onchange()
@@ -200,7 +200,7 @@ function overview(){
 function players(){
  const rows=data.players.filter(r=>r.archived===(tab===8))
  const cols=['player','source','name','phone','email','state','trials','role','payment_plan','fee','ground_fee','token_fee','online','total','received','ground','ground_paid_at','ground_method','ground_ref','shirt','shirt_at','payment','payment_method','receipt','payee','utr','verified','status','created']
- work.innerHTML='<section><div class="toolbar">'+(tab===1?'<button id="manualAdd">+ Add player</button>':'')+'<button id="refresh">Refresh</button><button class="secondary" id="export">Export CSV</button></div><div class="cols"><input id="filter" placeholder="Search ID, UTR, name, phone, city…" aria-label="Search players"><select aria-label="Payment filter" id="filterPay">'+select(['All payments','Under review','Unpaid','Verified','Rejected'],tab===2?'Under review':'All payments')+'</select></div>'+commonFilters(rows)+'<div class="sectionTitle filterSummary"><p id="total"></p><button id="clearFilters">Reset filters</button></div><div class="scroll"></div></section>'
+ work.innerHTML='<section><div class="toolbar">'+(tab===1?'<button id="manualAdd">+ Add player</button>':'')+'<button id="refresh">Refresh</button><button class="secondary" id="export">Export CSV</button></div><div class="cols"><input id="filter" placeholder="Search ID, UTR, name, phone, city…" aria-label="Search players"><select aria-label="Payment filter" id="filterPay">'+select(['All payments','Under review','Unpaid','Verified','Rejected'],tab===2&&rows.some(r=>r.payment==='Under review'&&(!selectedCity||citiesFor(r).includes(selectedCity)))?'Under review':'All payments')+'</select></div>'+commonFilters(rows)+'<div class="sectionTitle filterSummary"><p id="total"></p><button id="clearFilters">Reset filters</button></div><div class="scroll"></div></section>'
  if($('#manualAdd'))$('#manualAdd').onclick=addPlayer
  const filtered=()=>{
   const matches=rosterPredicate(),pay=$('#filterPay'),term=$('#filter').value.toLowerCase().trim()

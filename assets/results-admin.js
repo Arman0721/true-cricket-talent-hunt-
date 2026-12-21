@@ -117,7 +117,7 @@ function singleResult(r){
 function importResults(roster){
  resultDialog('Import trial results',`<p>Use the first worksheet of an Excel file or a UTF-8 CSV. Maximum 3 MB and 5,000 rows.</p>
  <a href="/api/result-template.xlsx" download="TCTH-results.xlsx">Download all cities template ↓</a>
- <div class="paymentInfo"><strong>Player ID · Score · Grade</strong><p>Use a TCTH ID or its six digits. Enter marks out of 100. A filled Grade overrides automatic grading. Leave both blank to skip a player.</p></div>
+ <div class="paymentInfo"><strong>Player ID · Score · Grade</strong><p>Use a TCTH ID, its six digits or an original TCT- ID. Enter marks out of 100. A filled Grade overrides automatic grading. Leave both blank to skip a player.</p></div>
  <form id="uploadResults"><label>Choose file<input type="file" accept=".csv,.xlsx" required></label><button>Preview results</button></form>`)
  $('#uploadResults').onsubmit=async e=>{
   e.preventDefault()

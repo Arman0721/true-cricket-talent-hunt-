@@ -62,7 +62,14 @@ def check_site(base, password):
             assert f"am={online}.00" in profile["uri"]
             status = request("/payment-status", entry)
             assert status["ground_fee"] == (fee if plan == "partial" else 0)
-    print("Fresh setup, site, admin, Excel, registration, QR and status passed.")
+    # Simulate an original ID in this isolated database only.
+    import database
+    old_id = "TCT-" + secrets.token_hex(8).upper()
+    with database.connect() as db:
+        db.execute("update registrations set player=%s where player=%s", (old_id, entry["player"]))
+    legacy = request("/payment-status", dict(player=old_id.lower()))
+    assert legacy == status and "phone" not in legacy and "utr" not in legacy
+    print("Fresh setup, admin, Excel, registration, QR and both status ID formats passed.")
 
 
 if __name__ == "__main__":
