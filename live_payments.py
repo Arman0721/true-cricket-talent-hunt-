@@ -1,10 +1,12 @@
 """Durable player checkouts. Sandbox references are never accepted as confirmation."""
 
 import json
+import re
+import refunds
 import secrets
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from cms import Invalid, require
+from cms import Invalid, require, text
 
 
 def youpi(db, payment_id, amount, merchant, snapshot=None, reference=None):
@@ -47,10 +49,37 @@ def validate_provider(db, config):
     youpi(db, ident, 199, m, row, "123456789012")
 
 
-def open_order(db, row, config):
+def save_bank(config, payload):
+    if payload.get("remove") is True:
+        config.pop("bank", None)
+        return
+    number=payload["number"].strip()
+    ifsc=payload["ifsc"].strip().upper()
+    require(re.fullmatch(r"[0-9]{6,20}",number) and number==payload["confirm"].strip(),
+            "Enter the same account number twice, including leading zeros.")
+    require(re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}",ifsc), "Enter a valid 11-character IFSC.")
+    require(type(payload["enabled"]) is bool,"Choose whether to accept transfers.")
+    config["bank"]=dict(name=text(payload["name"],80,True),bank=text(payload["bank"],80,True),
+                        number=number,ifsc=ifsc,enabled=payload["enabled"])
+
+
+def bank_enabled(config):
+    return bool(config.get("bank",{}).get("enabled") and config["merchant"]["enabled"]
+                and config.get("provider","direct") in ("direct","youpi"))
+
+
+def bank_label(bank):
+    return bank["bank"]+" · ••••"+bank["number"][-4:]+" · "+bank["ifsc"]
+
+
+def open_order(db, row, config, bank=None):
     m = config["merchant"]
     provider = config.get("provider", "direct")
     require(provider in ("direct","youpi"), "Reopen Payment Status.")
+    if bank:
+        require(bank_enabled(config),"Bank transfers are unavailable.")
+        provider="bank"
+        m=dict(upi=bank_label(bank),name=bank["name"])
     amount = row["token_fee"] or row["fee"]
     old = db.execute(
         """select * from tcth_live_payments where player=? and provider=? and upi=?
@@ -66,7 +95,9 @@ def open_order(db, row, config):
         )
     pid = "TCTHP" + secrets.token_hex(10).upper()
     snapshot = None
-    if provider == "youpi":
+    if provider == "bank":
+        uri = ""
+    elif provider == "youpi":
         uri, snapshot = youpi(db, pid, amount, m)
     else:
         params = {
@@ -106,6 +137,11 @@ def claim(db, row, config, payload, utr):
         not payload.get("recipient") or payload["recipient"] == attempt["upi"],
         "Check the original recipient before resubmitting.",
     )
+    if attempt["provider"]=="bank":
+        require(re.fullmatch(r"[A-Z0-9]{8,30}",utr) and any(v.isdigit() for v in utr),
+                "Check the IMPS or NEFT reference on your bank receipt.")
+    else:
+        require(re.fullmatch(r"[0-9]{12}",utr),"Enter the 12-digit UPI reference.")
     snapshot = attempt["snapshot"]
     if attempt["provider"] == "youpi":
         merchant = {"upi": attempt["upi"], "name": attempt["payee"]}
@@ -133,13 +169,17 @@ def decision(db, row, state):
 
 def dashboard_rows(db):
     # Only the latest matching receipt is public to authenticated staff; no runtime snapshots.
-    return db.execute("""select r.*,r.xmin::text as revision, coalesce(a.id,p.payment_id) as payment_id,
+    return db.execute("""select r.*,r.xmin::text as revision, coalesce(f.refunded,0) as refunded,
+      coalesce(f.outstanding,0) as refund_pending, coalesce(a.id,p.payment_id) as payment_id,
       case when a.id is not null then 'phonepe' else p.provider end as provider
       from registrations r left join lateral (
        select payment_id,provider from tcth_live_payments
        where player=r.player and utr=r.utr and state=r.payment order by updated desc limit 1
       ) p on true left join tcth_phonepe_orders a on a.player=r.player and a.transaction_id=r.receipt
-        and r.payment_method='PhonePe' order by r.id desc""")
+        and r.payment_method='PhonePe'
+      left join (select player,sum(amount) filter(where state='Returned') as refunded,
+              sum(amount) filter(where state in ('Requested','Approved')) as outstanding
+              from tcth_refunds group by player) f on f.player=r.player order by r.id desc""")
 
 
 def staff_view(db, config):
@@ -149,22 +189,41 @@ def staff_view(db, config):
             """select * from (select p.payment_id as id,p.provider,p.amount,p.utr as reference,
           p.upi,p.created,p.updated,r.id as reg_id,r.player,r.name,r.role,r.payment_plan as plan,
           r.xmin::text as revision,
-          case p.state when 'Verified' then 'Approved' when 'Rejected' then 'Declined'
+          case p.state when 'Verified' then case when r.utr=p.utr and r.payment='Verified' then 'Approved'
+              else 'Adjusted' end when 'Rejected' then 'Declined'
               when 'Open' then 'Active' else p.state end as state
         from tcth_live_payments p join registrations r on r.player=p.player
         where not r.archived and p.state<>'Superseded'
           and (p.state<>'Open' or (r.payment in ('Unpaid','Rejected') and r.status<>'Cancelled'
-             and p.provider=? and p.upi=? and p.amount=coalesce(nullif(r.token_fee,0),r.fee)))
+             and ((p.provider=? and p.upi=?) or (p.provider='bank' and p.upi=?)) and p.amount=coalesce(nullif(r.token_fee,0),r.fee)))
         union all
         select a.id,'phonepe',a.amount,a.transaction_id,coalesce(a.method,'PhonePe PG'),
                a.created,a.updated,r.id,r.player,r.name,r.role,r.payment_plan,r.xmin::text,a.state
           from tcth_phonepe_orders a join registrations r on a.player=r.player
+        union all
+        select 'STAFF-'||r.id,'manual',coalesce(nullif(r.token_fee,0),r.fee),
+               coalesce(r.utr,r.receipt),r.payment_method,r.created at time zone 'UTC',
+               coalesce(r.verified,r.created) at time zone 'UTC',r.id,r.player,r.name,r.role,
+               r.payment_plan,r.xmin::text,'Approved'
+          from registrations r where not r.archived and r.payment='Verified' and r.fee+r.token_fee>0
+          and r.payment_method<>'PhonePe' and not exists
+          (select 1 from tcth_live_payments p where p.player=r.player and p.utr=r.utr and p.state='Verified')
+        union all
+        select 'GROUND-'||r.id,'ground',r.fee,r.ground_ref,r.ground_method,
+               r.ground_paid_at at time zone 'UTC',r.ground_paid_at at time zone 'UTC',r.id,r.player,
+               r.name,r.role,'ground',r.xmin::text,'Approved'
+          from registrations r where not r.archived and r.ground_paid_at is not null
         ) ledger order by (state in ('Under review','Mismatch')) desc,updated desc limit 500""",
-            (config.get("provider", "direct"), config["merchant"].get("upi", "")),
+            (config.get("provider", "direct"), config["merchant"].get("upi", ""),
+             bank_label(config["bank"]) if bank_enabled(config) else ""),
         )
     )
+    totals=db.execute("""select coalesce(sum(coalesce(nullif(token_fee,0),fee)
+          +case when ground_paid_at is null then 0 else fee end),0) as collected,
+          (select coalesce(sum(amount),0) from tcth_refunds where state='Returned') as returned
+          from registrations where payment='Verified'""").fetchone()
     return {
-        "rows": rows,
+        "rows": rows, "refunds":refunds.staff(db),"totals":totals,"bank":bank_enabled(config),
         "enabled": config["merchant"]["enabled"],
         "provider": config.get("provider", "direct"),
         "upi": config["merchant"].get("upi", ""),

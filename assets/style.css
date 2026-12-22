@@ -321,3 +321,11 @@ button.register:after{content:'→';font-family:Arial,sans-serif}
 }
 .youpiReceipt{margin:18px 0;padding:15px 18px;border-left:4px solid var(--gold);border-radius:6px;background:#f5f4ee;color:#141414;overflow-wrap:anywhere}
 .youpiReceipt strong{display:block;font-size:14px}
+.methodChoice,.upiApps{display:flex;gap:6px;flex-wrap:wrap;margin-top:16px}
+.methodChoice button,.upiApps a{flex:1;padding:12px 8px;font-weight:800;white-space:nowrap;font-size:14px}
+.methodChoice button[aria-pressed=false],.upiApps a{border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink);text-align:center}
+#pay .copyPayment{display:block;background:white;border:1px solid #adaeae;margin:10px 0;color:#202020}
+.refundBox{border-top:1px solid var(--line);margin-top:24px;padding-top:18px}
+.refundBox summary{cursor:pointer;font-weight:800;margin:16px 0}
+.refundBox textarea{resize:vertical;min-height:92px}
+@media print{.refundBox details,.methodChoice,.upiApps{display:none}}

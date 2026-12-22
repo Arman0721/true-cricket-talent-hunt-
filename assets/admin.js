@@ -1,4 +1,4 @@
-const gatewayName={youpi:'YouPI-PG',direct:'Direct UPI',phonepe:'PhonePe PG'}
+const gatewayName={youpi:'YouPI-PG',direct:'Direct UPI',phonepe:'PhonePe PG',bank:'Bank transfer'}
 const $=s=>document.querySelector(s),work=$('#work'),login=$('#login'),panel=$('#panel')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const names=['Overview','Registrations','Payments','UPI settings','Role fees','Trial cities','Page editor','Images','Archive','Activity log','Password','Homepage','Custom pages','Site settings','FAQs','Result Maker','Attendance']
@@ -23,7 +23,7 @@ const paths=[
 ]
 const icon=i=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg>'
 let dashboardRequest=0
-let data,c,tab=location.hash==='#upi'?3:0,page='/',timer,dirty=false,busy=false
+let data,c,tab=location.hash==='#upi'?3:location.hash==='#payments'?2:0,page='/',timer,dirty=false,busy=false
 const updates='BroadcastChannel' in window?new BroadcastChannel('tcth-live'):null
 const refreshLogo=()=>document.querySelectorAll('.brand img,.accessLogo').forEach(i=>i.src='/logo.svg?v='+c.version)
 function toggleMenu(open){
@@ -134,7 +134,7 @@ $('#login form').onsubmit=async e=>{
  btn.disabled=true
  try{
  await request('login',Object.fromEntries(new FormData(e.target)))
- e.target.reset();if(location.hash==='#upi')tab=3;await load()
+ e.target.reset();if(location.hash==='#upi')tab=3;else if(location.hash==='#payments')tab=2;await load()
  }catch(error){
   if(error.status!==503)toast(error.message)
  }finally{btn.disabled=!$('#loginIssue').hidden}
@@ -175,7 +175,7 @@ function overview(){
    const rows=all.filter(r=>citiesFor(r).includes(city))
    return [city,n,rows.filter(r=>r.payment==='Verified').length,rows.filter(r=>r.attendance[city]==='Present').length,rows.filter(r=>resultState(r)==='Published').length]
   })
-  const totals=[[active.length,'Registrations',1,1],[active.filter(r=>r.payment==='Under review').length,'To verify',2,2],[paid.length,'Approved',2,5],[currency(paid.reduce((a,r)=>a+r.received,0)),'Total collected',2,4]]
+  const totals=[[active.length,'Registrations',1,1],[active.filter(r=>r.payment==='Under review').length,'To verify',2,2],[paid.length,'Approved',2,5],[currency(paid.reduce((a,r)=>a+r.received-r.refunded,0)),'Net collected',2,4]]
   const actions=[['Unpaid',active.filter(r=>r.payment==='Unpaid').length,1,'Unpaid'],['Declined',active.filter(r=>r.payment==='Rejected').length,1,'Rejected'],['Draft results',active.filter(r=>resultState(r)==='Draft').length,15,'Draft'],['No result',active.filter(r=>!r.trial_result).length,15,'No result']]
   $('#overviewBody').innerHTML='<div class="stats">'+totals.map(([v,label,i,symbol],idx)=>'<button class="stat" data-route="'+i+'" data-index="'+idx+'"><span>'+icon(symbol)+label+'</span><b>'+v+'</b></button>').join('')+'</div>'+
    resultsSummary(active,selectedCity)+
@@ -209,8 +209,8 @@ function overview(){
 }
 function players(){
  const rows=data.players.filter(r=>r.archived===(tab===8))
- const cols=['player','source','name','phone','email','state','trials','role','payment_plan','fee','ground_fee','token_fee','online','total','received','ground','ground_paid_at','ground_method','ground_ref','shirt','shirt_at','payment','provider','payment_id','payment_method','receipt','payee','utr','verified','status','created']
- work.innerHTML='<section><div class="toolbar">'+(tab===1?'<button id="manualAdd">+ Add player</button>':'')+'<button id="refresh">Refresh</button><button class="secondary" id="export">Export CSV</button></div><div class="cols"><input id="filter" placeholder="Search ID, UTR, name, phone, city…" aria-label="Search players"><select aria-label="Payment filter" id="filterPay">'+select(['All payments','Under review','Unpaid','Verified','Rejected'],tab===2&&rows.some(r=>r.payment==='Under review'&&(!selectedCity||citiesFor(r).includes(selectedCity)))?'Under review':'All payments')+'</select></div>'+commonFilters(rows)+'<div class="sectionTitle filterSummary"><p id="total"></p><button id="clearFilters">Reset filters</button></div><div class="scroll"></div></section>'
+ const cols=['player','source','name','phone','email','state','trials','role','payment_plan','fee','ground_fee','token_fee','online','total','received','refunded','refund_pending','ground','ground_paid_at','ground_method','ground_ref','shirt','shirt_at','payment','provider','payment_id','payment_method','receipt','payee','utr','verified','status','created']
+ work.innerHTML='<section><div class="toolbar">'+(tab===1?'<button id="manualAdd">+ Add player</button>':tab===2?'<a href="/gateway/admin/#refunds" class="btn">Refunds</a><a href="/gateway/admin/" class="btn">Payment ledger</a>':'')+'<button id="refresh">Refresh</button><button class="secondary" id="export">Export CSV</button></div><div class="cols"><input id="filter" placeholder="Search ID, UTR, name, phone, city…" aria-label="Search players"><select aria-label="Payment filter" id="filterPay">'+select(['All payments','Under review','Unpaid','Verified','Rejected'],tab===2&&rows.some(r=>r.payment==='Under review'&&(!selectedCity||citiesFor(r).includes(selectedCity)))?'Under review':'All payments')+'</select></div>'+commonFilters(rows)+'<div class="sectionTitle filterSummary"><p id="total"></p><button id="clearFilters">Reset filters</button></div><div class="scroll"></div></section>'
  if($('#manualAdd'))$('#manualAdd').onclick=addPlayer
  const filtered=()=>{
   const matches=rosterPredicate(),pay=$('#filterPay'),term=$('#filter').value.toLowerCase().trim()
@@ -218,7 +218,7 @@ function players(){
  }
  function table(){
  let list=filtered()
- $('#total').textContent=(selectedCity||'All cities')+' · '+list.length+(list.length===1?' registration · ':' registrations · ')+currency(list.filter(r=>r.payment==='Verified').reduce((sum,r)=>sum+r.received,0))+' approved'
+ $('#total').textContent=(selectedCity||'All cities')+' · '+list.length+(list.length===1?' registration · ':' registrations · ')+currency(list.filter(r=>r.payment==='Verified').reduce((sum,r)=>sum+r.received-r.refunded,0))+' net collected'
  const area=$('.scroll')
  if(tab===2&&$('#filterPay').value==='Under review')return paymentCards(list)
  const pending=tab===2?list.filter(r=>r.payment==='Under review'):[]
@@ -252,8 +252,8 @@ function playerFields(r={}){
  chooseTrials(r.trials?.split(', ')) 
 }
 function methodFields(r={}){
- const method=r.utr?'UPI':r.payment_method
- return '<div class="methodFields"><label>Payment method<select name="method">'+select(['Cash','UPI','Bank transfer','Other'],method)+'</select></label>'+
+ const method=r.payment_method||(r.utr?'UPI':'')
+ return '<div class="methodFields"><label>Payment method<select name="method">'+select(['Cash','UPI','Bank transfer','Card','Other'],method)+'</select></label>'+
  '<label><span class="refLabel"></span><input name="reference" value="'+esc(r.utr||r.receipt)+'"></label></div>'
 }
 function setupMethod(f,show){
@@ -311,11 +311,12 @@ function bindGround(r,change){
 }
 function paymentEditor(r){
  const ref=r.utr||r.receipt
- const info=groundEditor(r)+(r.token_fee?'<h3>Registration token · '+currency(r.token_fee)+'</h3>':'')+((ref||r.verified||r.payment_method)?'<div class="paymentInfo">'+
- (ref?'<strong>'+esc(r.utr?'UPI reference':r.payment_method+' receipt')+' · '+esc(ref)+'</strong>':'')+
+ const info=groundEditor(r)+(r.payment==='Verified'&&r.received?'<p>Refunded '+currency(r.refunded)+' · In progress '+currency(r.refund_pending)+' · Net '+currency(r.received-r.refunded)+'</p><p><a href="/gateway/admin/#refunds">Manage refunds →</a></p>':'')+(r.token_fee?'<h3>Registration token · '+currency(r.token_fee)+'</h3>':'')+((ref||r.verified||r.payment_method)?'<div class="paymentInfo">'+
+ (ref?'<strong>'+esc(r.payment_method==='Bank transfer'?'Bank reference':r.utr?'UPI reference':r.payment_method+' receipt')+' · '+esc(ref)+'</strong>':'')+
  (r.payment_id?'<div class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</div>':'')+
- (r.payee?'<div>Receiving UPI ID · '+esc(r.payee)+'</div>':'')+
+ (r.payee?'<div>Receiving account · '+esc(r.payee)+'</div>':'')+
  (r.verified?'<div>Approved '+esc(new Date(r.verified.replace(' ','T')+'Z').toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))+' IST</div>':'')+'</div>':'')
+ if(r.refunded||r.refund_pending)return info+'<p>Original receipt protected by a refund record.</p>'
  if(r.payment_method==='PhonePe')return info+'<p>Automatically verified by PhonePe. This receipt is read-only.</p>'
  if(r.archived)return info
  if(r.payment==='Under review')return info+decisions(r)
@@ -450,7 +451,7 @@ function gateway(){
   vendor('direct','Direct UPI','Original UPI checkout · Verify the bank credit manually.')+
   '<p>Enabling a gateway switches new orders to it. In-progress PhonePe orders stay linked to PhonePe.</p>'+
   input('password','Admin password to change gateway','','password','required autocomplete="current-password"')+
-  '<div class="vendorLinks"><a href="/gateway/admin/">Review live payments →</a></div></form>'+
+  '<div class="vendorLinks"><a href="/gateway/admin/">Review live payments →</a><a href="/gateway/admin/#refunds">Manage refunds →</a></div></form>'+
   '<details class="phonepeSetup" '+(!pp.ready?'open':'')+'><summary>PhonePe PG · '+(!pp.production?'Production only':!pp.ready?'Setup required':data.connected?'Credentials checked':'Ready to connect')+'</summary>'+
   '<p>Use the live PhonePe Business dashboard. Only orders created through PhonePe PG can be verified automatically. Set up the settlement bank account with PhonePe.</p>'+
   (pp.missing.length?'<p>Missing Vercel Production variables</p><code>'+pp.missing.map(esc).join('<br>')+'</code>':'')+
@@ -469,6 +470,31 @@ function gateway(){
    await load();toast(enabled?'Gateway enabled':'Online payments paused')
   }finally{buttons.forEach(b=>b.disabled=false)}
  }
+ const bank=c.bank||{}
+ $('#gateSwitch').insertAdjacentHTML('afterend','<form id="transfers"><div class="sectionTitle"><h2>Bank transfer · IMPS / NEFT</h2></div>'+
+  '<p>Show your receiving account to players alongside YouPI or Direct UPI. Check each credit against the bank statement. PhonePe PG uses its own checkout.</p>'+
+  '<div class="cols">'+input('name','Account holder',bank.name,'text','required maxlength="80"')+input('bank','Bank name',bank.bank,'text','required maxlength="80"')+
+  input('number','Receiving account number',bank.number,'text','required inputmode="numeric" pattern="[0-9]{6,20}" autocomplete="off"')+
+  input('confirm','Confirm account number',bank.number,'text','required inputmode="numeric" pattern="[0-9]{6,20}" autocomplete="off"')+
+  input('ifsc','IFSC',bank.ifsc,'text','required maxlength="11"')+'</div>'+
+  '<label><input type="checkbox" name="enabled" '+(bank.enabled?'checked':'')+'> Offer bank transfers with UPI</label>'+
+  input('password','Confirm admin password','','password','required autocomplete="current-password"')+
+  '<button type="submit">Save bank settings</button> '+(c.bank?'<button type="button" class="secondary" id="removeBank">Remove account</button>':'')+'</form>')
+ const transfer=$('#transfers')
+ const saveTransfer=async remove=>{
+  const obj=Object.fromEntries(new FormData(transfer))
+  if(!obj.password)return toast('Enter your admin password.')
+  if(!confirm(remove?'Remove this bank account from checkout?':'Confirm the account number and IFSC with your bank before saving. Save transfer settings?'))return
+  const buttons=transfer.querySelectorAll('button')
+  buttons.forEach(b=>b.disabled=true)
+  try{
+   await request('bank',{...obj,enabled:transfer.elements.enabled.checked,version:c.version,remove})
+   await load();toast('Bank transfer settings updated')
+  }finally{buttons.forEach(b=>b.disabled=false)}
+ }
+ transfer.onsubmit=e=>{e.preventDefault();saveTransfer(false)}
+ transfer.elements.number.oninput=()=>transfer.elements.confirm.value=''
+ if($('#removeBank'))$('#removeBank').onclick=()=>saveTransfer(true)
  c.accounts.forEach(a=>accountCard(a,a.upi===c.merchant.upi))
  $('#addVendor').onclick=()=>{dirty=true;accountCard().querySelector('[name=vendor]').focus()}
  $('#bank').onsubmit=async e=>{
@@ -488,7 +514,7 @@ function gateway(){
 }
 function paymentCards(list){
  const area=$('.scroll')
- area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>UPI reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving UPI ID<br><b>'+esc(r.payee)+'</b></p>'+(r.payment_id?'<p class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</p>':'')+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
+ area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>Payment reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving account<br><b>'+esc(r.payee)+'</b></p>'+(r.payment_id?'<p class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</p>':'')+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
  area.querySelectorAll('[data-decision]').forEach(button=>button.onclick=async()=>{
  const item=list.find(r=>r.id===Number(button.dataset.id))
  const buttons=button.parentElement.querySelectorAll('button')

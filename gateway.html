@@ -17,13 +17,18 @@
 <section class="banner"><div class="wrap">
 <div class="label"><i></i> Live payments</div>
 <h1>Gateway <em>admin</em></h1>
-<p>Track player payments, check PhonePe orders and review UPI receipts.</p>
+<p>Review receipts, track collections and manage player refunds.</p>
 </div></section>
 <div class="wrap surface">
 <p id="message" role="alert" hidden></p>
-<div id="loading" role="status">Opening payments…</div>
+<section id="loading" class="card">
+<h2>Player payments</h2>
+<p id="connection" role="status">If payments do not appear, retry or open Payments in the main admin panel.</p>
+<noscript>Enable JavaScript for the interactive payment dashboard.</noscript>
+<div class="actions"><a class="btn" href="/gateway/admin/?retry=1" id="retry">Retry</a><a href="/admin/#payments">Main admin payments →</a></div>
+</section>
 <div id="access" class="split" hidden>
-<form class="card" id="login">
+<form class="card" id="login" method="post" action="/api/login">
 <h2>Admin sign in</h2>
 <p>Use your True Cricket Talent Hunt admin account.</p>
 <label>Admin ID<input required name="user" autocomplete="username"></label>
@@ -37,11 +42,24 @@
 <section class="card row provider"><div><div class="label" id="mode"></div><h2 id="health"></h2><p id="revision"></p></div>
 <div class="actions"><a href="/admin/#upi" class="btn">UPI settings →</a></div></section>
 <div class="metrics" id="metrics"></div>
-<section class="card ledger"><div class="row"><h2>Player payments</h2><button class="plain" id="refresh">Refresh ↻</button></div>
+<div class="row switcher"><div class="actions"><button id="showPayments" aria-pressed="true">Payments</button><button id="showRefunds" aria-pressed="false">Refunds</button></div><span id="syncTime" role="status"></span></div>
+<section class="card refundList" id="refunds" hidden>
+<div class="row"><h2>Refunds</h2><button id="newRefund">+ New refund</button></div>
+<p>Review requests individually. Return funds through your bank or payment provider, then record the outgoing receipt.</p>
+<div class="filters"><input id="refundSearch" placeholder="Search player, ID or refund" aria-label="Find refund"><select id="refundState" aria-label="Refund status"><option value="">All refunds</option><option>Requested</option><option>Approved</option><option>Returned</option><option>Declined</option></select><button id="exportRefunds" class="plain">Export CSV</button></div>
+<div id="refundRows"></div><small>Latest 500 refunds · Open requests first · India Standard Time</small>
+</section>
+<section class="card ledger" id="payments"><div class="row"><h2>Player payments</h2><div class="actions"><button class="plain" id="refresh">Refresh ↻</button><button id="exportPayments" class="plain">Export CSV</button></div></div>
 <div class="filters"><input type="search" id="search" placeholder="Search player, order or reference" aria-label="Search player payments">
-<select id="filter" aria-label="Filter by status"><option value="">All statuses</option><option>Under review</option><option>Pending</option><option>Approved</option><option>Declined</option><option>Active</option><option>Failed</option><option>Mismatch</option></select></div>
-<div id="rows"></div>
-<small>Latest 500 payments · Reviews and mismatches first · India Standard Time</small></section>
+<select id="method" aria-label="Filter by method"><option value="">All methods</option><option value="youpi">YouPI-PG</option><option value="direct">Direct UPI</option><option value="phonepe">PhonePe PG</option><option value="bank">Bank transfer</option><option value="manual">Staff receipt</option><option value="ground">Ground fee</option></select><select id="filter" aria-label="Filter by status"><option value="">All statuses</option><option>Under review</option><option>Pending</option><option>Approved</option><option>Declined</option><option>Active</option><option>Failed</option><option>Mismatch</option><option>Adjusted</option></select></div>
+<p id="summary"></p><div id="rows"></div>
+<small>Totals include archived receipts. Latest 500 active records · Reviews and mismatches first · India Standard Time</small></section>
 </div>
 <footer><a href="/admin/">← TCTH admin</a><span>Live payments · Updated every 10 seconds</span></footer>
-</div></main></body></html>
+</div></main>
+<dialog id="refundDialog"><form id="refundForm" method="post">
+<div class="row"><h2 id="refundTitle"></h2><button type="button" id="closeRefund" class="plain">Close</button></div>
+<p id="refundInfo"></p>
+<div id="refundFields"></div><p id="refundError" role="alert"></p>
+<button class="wide" type="submit">Save</button></form></dialog>
+</body></html>

@@ -14,7 +14,7 @@ def digest(p,s):
  return hashlib.pbkdf2_hmac('sha256',p.encode(),bytes.fromhex(s),600000).hex()
 from database import DB,init,uid
 from payments import TOKEN,account,merchant,manage,record_payment,audit,player_request,profile,quick_status
-import cms,results,live_payments,phonepe
+import cms,results,live_payments,phonepe,refunds
 def initial_settings():
  password=os.environ.get('TCTH_ADMIN_PASSWORD','')
  if not password and not database.dsn and os.isatty(0):
@@ -98,6 +98,12 @@ def validate(c):
  for changes in c['edits'].values():
   for v in changes.values():check(isinstance(v,str) and len(v)<=3000)
  build.render(c)
+# Include the deployed asset digest even when browsers retain an earlier checkout.
+asset_versions={f.name:hashlib.sha256(f.read_bytes()).hexdigest()[:16]
+                for f in Path('assets').iterdir() if f.suffix in ('.js','.css')}
+def versioned(html):
+ return re.sub(r'((?:src|href)="/)([a-zA-Z0-9-]+[.](?:js|css))"',
+               lambda m:m[1]+m[2]+'?v='+asset_versions[m[2]]+'"' if m[2] in asset_versions else m[0],html)
 class Site(SimpleHTTPRequestHandler):
  def __init__(self,*a,**kw):super().__init__(*a,directory='assets',**kw)
  def end_headers(self):
@@ -128,7 +134,7 @@ class Site(SimpleHTTPRequestHandler):
  def public_page(self,path,c,db):
   if path=='/revision':return self.reply({'version':c['version']})
   if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN,provider=c.get('provider','direct'),checkout=bool(c['merchant']['enabled'] and (phonepe.connected(c) if c.get('provider')=='phonepe' else c['merchant']['upi']))))
-  if path in ('/admin','/admin/'):return self.reply(Path('admin.html').read_bytes(),kind='text/html;charset=utf-8')
+  if path in ('/admin','/admin/'):return self.reply(versioned(Path('admin.html').read_text()),kind='text/html;charset=utf-8')
   if re.fullmatch('/[a-zA-Z0-9-]+[.](webp|svg|js|css|ttf|txt)',path):
    img=db.execute('select * from media where name=?',(path[1:],)).fetchone() if db else None
    # Use the light display copy only for the matching upload. Keep the original in media.
@@ -140,7 +146,7 @@ class Site(SimpleHTTPRequestHandler):
   if not path.startswith('/api/'):
    key=path.removesuffix('index.html').rstrip('/')+'/'
    html=build.render(c).get(key)
-   if html:return self.reply(edited(html,c['edits'].get(key,{})),kind='text/html;charset=utf-8')
+   if html:return self.reply(versioned(edited(html,c['edits'].get(key,{}))),kind='text/html;charset=utf-8')
    return self.send_error(404)
 
  def unavailable(self,post,path,message):
@@ -168,7 +174,7 @@ class Site(SimpleHTTPRequestHandler):
     self.end_headers()
     return
    if not post and path.rstrip('/')=='/gateway/admin':
-    return self.reply(Path('gateway.html').read_bytes(),kind='text/html;charset=utf-8')
+    return self.reply(versioned(Path('gateway.html').read_text()),kind='text/html;charset=utf-8')
    # Bundled scripts, styles and fonts have no database overrides.
    if not post and re.fullmatch(r'/[a-zA-Z0-9-]+[.](js|css|ttf|txt)',path):
     self.static_file=True
@@ -214,7 +220,7 @@ class Site(SimpleHTTPRequestHandler):
    with (lock if post else nullcontext()),closing(DB()) as db,db:
     # Guard read-modify-write operations across separate function instances.
     # Serialize submissions with manual receipts, decisions and config edits.
-    write=post and (path in ('/register','/payment') or (path.startswith('/api/') and path!='/api/result-file'))
+    write=post and (path in ('/register','/payment','/refund') or (path.startswith('/api/') and path!='/api/result-file'))
     row=db.execute('select * from settings'+(' for update' if write else '')).fetchone()
     c=json.loads(row['config'])
     c.setdefault('merchant',merchant.copy())
@@ -222,7 +228,7 @@ class Site(SimpleHTTPRequestHandler):
     if not post:
      if not path.startswith('/api/'):return self.public_page(path,c,db)
     if post and path in ('/payment-status','/trial-result'):return quick_status(self,db,d,path=='/trial-result')
-    if post and path in ('/profile','/payment'):return player_request(self,db,path,d,c)
+    if post and path in ('/profile','/payment','/refund'):return player_request(self,db,path,d,c)
     jar=SimpleCookie(self.headers.get('Cookie',''))
     token=jar['tcth'].value if 'tcth' in jar else ''
     if post and path in ('/register','/api/add-player'):
@@ -297,6 +303,10 @@ class Site(SimpleHTTPRequestHandler):
      db.execute('delete from tcth_admin_sessions')
     elif path in ('/api/player','/api/verify','/api/archive','/api/edit','/api/manual-payment','/api/ground'):
      manage(db,path,d,c,check)
+    elif path=='/api/refund':
+     if d['action']=='Returned':
+      cms.require(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']),'Incorrect admin password.')
+     refunds.manage(db,d)
     elif path=='/api/delete':
      check(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']))
      cms.require(not db.execute('select 1 from tcth_phonepe_orders where player=?',(d['player'],)).fetchone(),'Keep registrations with PhonePe orders archived for reconciliation.')
@@ -307,10 +317,13 @@ class Site(SimpleHTTPRequestHandler):
     elif path=='/api/grading':results.save_rules(db,c,d)
     elif path=='/api/results':results.save_results(db,c,d)
     elif path=='/api/attendance':results.attendance(db,d)
-    elif path in ('/api/merchant','/api/provider'):
+    elif path in ('/api/merchant','/api/provider','/api/bank'):
      cms.require(d['version']==c['version'],'Site changed. Refresh and try again.')
      cms.require(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']),'Incorrect admin password.')
-     if path=='/api/provider':
+     if path=='/api/bank':
+      live_payments.save_bank(c,d)
+      audit(db,'Bank transfer settings changed','',('Enabled' if c.get('bank',{}).get('enabled') else 'Disabled'))
+     elif path=='/api/provider':
       provider=d['provider']
       cms.require(provider in ('direct','youpi','phonepe') and type(d['enabled']) is bool,'Select a valid gateway.')
       if provider=='phonepe' and d['enabled']:phonepe.activate(c)

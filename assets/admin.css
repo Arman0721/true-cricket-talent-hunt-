@@ -399,3 +399,8 @@ div[role=status]{position:fixed;bottom:22px;right:20px;color:white;padding:18px;
 .phonepeSetup code{display:block;background:#f6f5f2;border-radius:8px;padding:12px;font-size:13px;user-select:all}
 .gatewayVendor .vendorLine>div{flex:1;min-width:min(100%,225px)}
 .gatewayVendor button:disabled{opacity:.5;cursor:not-allowed}
+#transfers{padding:22px;border:1px solid var(--line);border-radius:14px;margin:18px 0;background:white}
+#transfers input[name=ifsc]{text-transform:uppercase}
+#transfers label:has([type=checkbox]){display:flex;align-items:center;gap:10px;margin-bottom:14px}
+#transfers input[type=checkbox]{width:auto;margin:0}
+#transfers button{margin:6px 0}

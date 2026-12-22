@@ -142,3 +142,13 @@ This integration uses [PhonePe Standard Checkout v2](https://developer.phonepe.c
 The backend computes the amount in paise from the saved registration. A webhook or returning player's payment page triggers the [Order Status API](https://developer.phonepe.com/payment-gateway/website-integration/standard-checkout/api-integration/api-reference/order-status). Approval requires a matching completed order and completed payment with a unique transaction ID and exact amount. The server records the receipt, verification timestamp and audit event in one database transaction. The live ledger displays times in IST. Failed attempts permit retry. Webhooks never grant credit on their own. A payment confirmation is distinct from settlement, refunds and disputes, which are managed through PhonePe.
 
 Run `python live_payment_test.py` and `python gateway_test.py` with the browser test prerequisites. These checks use disposable data and simulated PhonePe responses without sending money.
+
+## Bank transfers, collections and refunds
+
+Use **UPI settings → Bank transfer** to save a receiving account, confirm its number and IFSC and opt in. Transfers appear alongside Direct UPI or YouPI when checkout is enabled. The site validates the format only. Verify the beneficiary separately before enabling. The account is shown to registered players who select bank transfer. Match every IMPS or NEFT reference with the actual credit before approval. For offline collections, select the player’s payment tab to record cash, card terminal, bank transfer or UPI receipts. Never enter card numbers, OTPs or PINs.
+
+The gateway shows net receipts across registrations, including archived receipts. The ledger and CSV filters apply to the latest 500 records with pending reviews prioritised. A manual payment correction can leave an earlier receipt marked Adjusted. Staff and ground receipts are listed separately.
+
+Players use Payment Status → Receipt & refunds to request full or partial refunds. Staff can create or review requests in Payments → Refunds. Each registration can have one outstanding request up to its confirmed receipts less completed refunds. Review the original payment against the receiving statement. After approval, return funds to the original payer through the provider or bank. For cash, retain a numbered receipt. Record the return using its unique outgoing reference and confirm the admin password. The site does not send funds. Review of a registration or cancellation is separate from a refund. Protect the original payment and refund records for reconciliation.
+
+Run `python collections_test.py` with the browser prerequisites to test the recovery screen, bank transfer, ground fee and refund workflow against a disposable database.

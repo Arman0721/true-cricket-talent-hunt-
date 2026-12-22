@@ -1,6 +1,6 @@
 from cms import require
 import segno,io,base64,re,time,secrets
-import live_payments,phonepe
+import live_payments,phonepe,refunds
 from handbook import TOKEN
 
 def account(r):
@@ -25,7 +25,7 @@ def ground_update(db,r,d):
  if paid:
   method=d['method']
   ref=d.get('reference','').strip()
-  require(r['token_fee'] and r['fee']>0 and method in ('Cash','UPI','Bank transfer','Other') and len(ref)<=80,'Check ground payment details.')
+  require(r['token_fee'] and r['fee']>0 and method in ('Cash','UPI','Bank transfer','Card','Other') and len(ref)<=80,'Check ground payment details.')
   if method=='UPI':
    require(re.fullmatch('[0-9]{12}',ref),'Enter the 12-digit ground UPI reference.')
    require(not db.execute("select 1 from registrations where (utr=? and payment in ('Verified','Under review')) or (ground_method='UPI' and ground_ref=? and id<>?)",(ref,ref,r['id'])).fetchone(),'That UPI reference is already in use.')
@@ -42,10 +42,11 @@ def ground_update(db,r,d):
 merchant={'upi':'','name':'True Cricket Talent Hunt','enabled':False}
 def audit(db,action,player='',details=''):
  db.execute('insert into history(action,player,details) values(?,?,?)',(action,player,details))
-def profile(r,c,db):
+def profile(r,c,db,method=None):
  result={k:r[k] for k in ('name','player','trials','role','status','fee','payment')}
  result.update(account(r))
  result['schedule']=[dict(city=k,date=v['date'],venue=v['venue']) for k,v in c['trials'].items() if k in r['trials'].split(', ')]
+ if r['payment']=='Verified':result.update(refunds.summary(db,r['player']))
  if r['verified']:result['verified']=r['verified'].isoformat()+'Z'
  if r['payment'] in ('Unpaid','Rejected') and not r['archived'] and r['status']!='Cancelled':
   if phonepe.profile(db,r['player'],c,result):return result
@@ -56,6 +57,12 @@ def profile(r,c,db):
   if pending:result.update(pending)
   else:result['can_submit']=False
  if m['enabled'] and result['can_submit'] and r['payment'] in ('Unpaid','Rejected') and not r['archived'] and r['status']!='Cancelled':
+  result['bank_available']=live_payments.bank_enabled(c)
+  if method=='bank' and result['bank_available']:
+   bank=c['bank']
+   order=live_payments.open_order(db,r,c,bank)
+   result.update(bank=bank,payment_id=order['payment_id'],provider='bank',upi=order['upi'])
+   return result
   order=live_payments.open_order(db,r,c)
   result.update(payment_id=order['payment_id'],provider=order['provider'])
   uri=order['uri']
@@ -106,7 +113,8 @@ def quick_status(site,db,d,trial=False):
   last=db.execute('select state from tcth_phonepe_orders where player=? order by created desc limit 1',(code,)).fetchone()
   if last and last['state'] in ('Pending','Mismatch'):payment='Pending' if last['state']=='Pending' else 'Check required'
   elif last and last['state']=='Failed' and row['payment']=='Unpaid':payment='Failed'
- return site.reply(dict(name=row['name'],trials=row['trials'],payment=payment,registration=result,verified=row['verified'].isoformat()+'Z' if paid and row['verified'] else None,**account(row)))
+ refund=refunds.summary(db,code) if paid else {}
+ return site.reply(dict(refunded=refund.get('refunded',0),refund_state=(refund['refunds'][0]['state'] if refund.get('refunds') else None),name=row['name'],trials=row['trials'],payment=payment,registration=result,verified=row['verified'].isoformat()+'Z' if paid and row['verified'] else None,**account(row)))
 def player_request(site,db,path,d,c):
  key=(site.client_address[0],str(d.get('player',''))[:25])
  now=time.time()
@@ -119,6 +127,10 @@ def player_request(site,db,path,d,c):
  if not r or r['archived']:
   attempts[key]=failures+[now]
   return site.reply(dict(error='Player ID or mobile number not recognised.'),403)
+ if path=='/refund':
+  refunds.create(db,r,d,'Player')
+  db.commit()
+  return site.reply(dict(ok=True))
  if path=='/phonepe/start':
   result=phonepe.start(db,r,c,d['amount'])
   db.commit()
@@ -139,15 +151,15 @@ def player_request(site,db,path,d,c):
    return site.reply(dict(error='No receiving account configured. Contact the organiser.'),409)
   if 'amount' in d and d['amount']!=(r['token_fee'] or r['fee']):
    return site.reply(dict(error='The fee changed. Refresh and check your receipt before submitting. Do not pay twice.'),409)
-  utr=d['utr'].strip()
-  if not re.fullmatch('[0-9]{12}',utr) or r['payment'] not in ('Unpaid','Rejected') or r['status']=='Cancelled':
-   return site.reply(dict(error='Refresh the profile and check your 12-digit UPI reference.'),400)
+  utr=d['utr'].strip().upper()
+  if not 8<=len(utr)<=30 or r['payment'] not in ('Unpaid','Rejected') or r['status']=='Cancelled':
+   return site.reply(dict(error='Check the payment status and reference.'),400)
   if db.execute("select 1 from registrations where (utr=? and payment in ('Verified','Under review')) or (ground_method='UPI' and ground_ref=?)",(utr,utr)).fetchone():
    return site.reply(dict(error='Reference already submitted. Check your bank statement and contact the organiser.'),409)
   attempt=live_payments.claim(db,r,c,d,utr)
-  r=db.execute("update registrations set payment='Under review',payment_method='UPI',receipt='',utr=?,payee=?,note='' where id=? returning *",(utr,attempt['upi'],r['id'])).fetchone()
+  r=db.execute("update registrations set payment='Under review',payment_method=?,receipt='',utr=?,payee=?,note='' where id=? returning *",('Bank transfer' if attempt['provider']=='bank' else 'UPI',utr,attempt['upi'],r['id'])).fetchone()
   audit(db,'Reference submitted',r['player'],utr+' · '+attempt['provider']+' · '+attempt['payment_id'])
- info=profile(r,c,db)
+ info=profile(r,c,db,d.get('method'))
  db.commit()
  return site.reply(info)
 def record_payment(db,r,p):
@@ -162,7 +174,7 @@ def record_payment(db,r,p):
  utr=None
  if payment=='Verified' and (r['token_fee'] or fee):
   method=p['method']
-  require(method in ('Cash','UPI','Bank transfer','Other'),'Select the payment method.')
+  require(method in ('Cash','UPI','Bank transfer','Card','Other'),'Select the payment method.')
   reference=p.get('reference','').strip()
   require(len(reference)<=80,'Reference must be 80 characters or less.')
   if method=='UPI':
@@ -191,6 +203,11 @@ def manage(db,path,d,c,check):
  check(r)
  pid=r['player']
  require(d.get('revision')==r['revision'],'This registration changed. Close it and refresh before saving.')
+ if path in ('/api/manual-payment','/api/ground','/api/archive') and refunds.active(db,pid):
+  if path=='/api/manual-payment' or (path=='/api/ground' and r['ground_paid_at'] and not d['paid']):
+   require(False,'Payments with a refund record cannot be reversed.')
+  if path=='/api/archive' and d.get('archive'):
+   require(not refunds.summary(db,pid)['reserved'],'Resolve the open refund first.')
  if path!='/api/ground':
   require(not phonepe.pending(db,pid),'Reconcile the outstanding PhonePe payment before editing this registration.')
  if path=='/api/ground':ground_update(db,r,d)
