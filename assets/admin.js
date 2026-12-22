@@ -229,7 +229,7 @@ function players(){
   list=list.filter(r=>r.payment!=='Under review')
   if(!list.length)return
  }else area.replaceChildren()
- const tableHTML='<table><thead><tr><th>Player</th><th>Online status</th><th>Fees</th><th>Manage</th><th>Free T-shirt</th><th>Trial cities</th><th>Role</th><th>Mobile</th><th>Status</th><th>Reference</th><th>Submitted (UTC)</th></tr></thead><tbody>'+list.map(r=>'<tr><td><b>'+esc(r.name)+'</b><br><small>'+r.player+' · '+esc(r.source)+'</small></td><td>'+badge(r.payment)+'</td><td>'+amountSummary(r)+'</td><td><button data-id="'+r.id+'">'+(r.payment==='Under review'?'Review payment':r.archived?'Details':'Edit')+'</button>'+([1,8].includes(tab)?'<button class="danger deleteRow" data-delete="'+r.id+'" aria-label="Delete '+esc(r.player)+'">Delete</button>':'')+'</td>'+[r.shirt,r.trials,r.role,r.phone,r.status,r.utr||r.receipt||'—',r.created.slice(0,16)].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!list.length?'<p>No matching applications.</p>':'')
+ const tableHTML='<table><thead><tr><th>Player</th><th>Online status</th><th>Fees</th><th>Manage</th><th>Free T-shirt</th><th>Trial cities</th><th>Role</th><th>Mobile</th><th>Status</th><th>Reference</th><th>Submitted (UTC)</th>'+([1,8].includes(tab)?'<th>Delete</th>':'')+'</tr></thead><tbody>'+list.map(r=>'<tr><td><b>'+esc(r.name)+'</b><br><small>'+r.player+' · '+esc(r.source)+'</small></td><td>'+badge(r.payment)+'</td><td>'+amountSummary(r)+'</td><td><button data-id="'+r.id+'">'+(r.payment==='Under review'?'Review payment':r.archived?'Details':'Edit')+'</button></td>'+[r.shirt,r.trials,r.role,r.phone,r.status,r.utr||r.receipt||'—',r.created.slice(0,16)].map(v=>'<td>'+esc(v)+'</td>').join('')+([1,8].includes(tab)?'<td><button class="danger deleteRow" data-delete="'+r.id+'" aria-label="Delete '+esc(r.player)+'">Delete</button></td>':'')+'</tr>').join('')+'</tbody></table>'+(!list.length?'<p>No matching applications.</p>':'')
  area.insertAdjacentHTML('beforeend',tableHTML)
  work.querySelectorAll('tbody [data-id]').forEach((b,i)=>{
   b.setAttribute('aria-label',b.textContent+' · '+list[i].player)
@@ -364,7 +364,7 @@ function record(r){
   const editable=statuses.filter(k=>r.payment==='Verified'||!['Confirmed','Shortlisted'].includes(k))
   dlg.insertAdjacentHTML('beforeend','<div class="recordTabs"><button data-panel="edit">Player details</button><button data-panel="paymentPanel">Payment</button></div>'+
    '<form id="edit">'+playerFields(r)+'<label>Trial status<select name="status" '+(review?'disabled':'')+'>'+select(editable,r.status)+'</select></label>'+
-   '<button>Save changes</button></form><div id="paymentPanel">'+paymentEditor(r)+'</div>')
+   '<div class="editActions"><button type="submit">Submit</button></div></form><div id="paymentPanel">'+paymentEditor(r)+'</div>')
   let modified=false
   function activate(panel){
    dlg.querySelectorAll('[data-panel]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.panel===panel))
@@ -407,7 +407,8 @@ function record(r){
  $('#archive').onclick=()=>{if(confirm(r.archived?'Restore profile access?':'Remove this player from active records and block profile access?'))change('archive',{archive:!r.archived})}
  }
  if([1,8].includes(tab)){
-  dlg.insertAdjacentHTML('beforeend','<button id="deleteRegistration" class="deleteRow">Delete registration</button>')
+  const actions=r.archived?dlg:dlg.querySelector('.editActions')
+  actions.insertAdjacentHTML('beforeend','<button type="button" id="deleteRegistration" class="deleteRow">Delete</button>')
   $('#deleteRegistration').onclick=()=>deleteRegistration(r)
  }
  dlg.insertAdjacentHTML('beforeend','<p id="recordError" role="alert"></p>')
@@ -707,7 +708,16 @@ function questions(){
 }
 function siteInfo(){
  const s=c.info
- work.innerHTML='<form id="settings"><h2>Site identity</h2><p>Browser titles, search descriptions and footer content.</p><div class="cols">'+input('title','Website name',s.title,'text','required maxlength="80"')+field('tagline','Footer tagline',s.tagline,120)+'</div>'+big('description','Search description',s.description,300)+field('notice','Announcement above navigation (optional)',s.notice,240)+'<h2>Player support</h2>'+input('whatsapp','WhatsApp chat number',s.whatsapp,'tel','maxlength="24" placeholder="+91 …"')+'<small>Enter a 10-digit Indian mobile number or include the country code. Leave blank to hide WhatsApp on all pages.</small><div class="cols">'+input('phone','Contact number',s.phone,'tel','maxlength="20"')+input('email','Support email',s.email,'email','maxlength="160"')+input('instagram','Instagram URL',s.instagram,'url','placeholder="https://"')+input('youtube','YouTube URL',s.youtube,'url','placeholder="https://"')+'</div>'+field('address','Address',s.address,200)+'<h2>Registration & carousel</h2><label><input type="checkbox" name="registration" '+(s.registration?'checked':'')+'> Accept public registrations</label><label><input type="checkbox" name="autoplay" '+(s.autoplay?'checked':'')+'> Automatically play homepage slides</label>'+input('delay','Seconds between slides',s.delay,'number','min="3" max="30" step="0.5" required')+'<button>Save site settings</button></form>'
+ work.innerHTML='<form id="settings"><div class="whatsappSetting"><h2>WhatsApp support</h2>'+input('whatsapp','WhatsApp chat number',s.whatsapp,'tel','maxlength="24" placeholder="+91 …"')+'<small>Use 10 digits for India or include the country code. Clear to hide WhatsApp. The AI assistant stays available.</small><output id="waPreview"></output><button type="submit">Save settings</button></div><h2>Site identity</h2><p>Browser titles, search descriptions and footer content.</p><div class="cols">'+input('title','Website name',s.title,'text','required maxlength="80"')+field('tagline','Footer tagline',s.tagline,120)+'</div>'+big('description','Search description',s.description,300)+field('notice','Announcement above navigation (optional)',s.notice,240)+'<h2>Player support</h2><div class="cols">'+input('phone','Contact number',s.phone,'tel','maxlength="20"')+input('email','Support email',s.email,'email','maxlength="160"')+input('instagram','Instagram URL',s.instagram,'url','placeholder="https://"')+input('youtube','YouTube URL',s.youtube,'url','placeholder="https://"')+'</div>'+field('address','Address',s.address,200)+'<h2>Registration & carousel</h2><label><input type="checkbox" name="registration" '+(s.registration?'checked':'')+'> Accept public registrations</label><label><input type="checkbox" name="autoplay" '+(s.autoplay?'checked':'')+'> Automatically play homepage slides</label>'+input('delay','Seconds between slides',s.delay,'number','min="3" max="30" step="0.5" required')+'<button>Save site settings</button></form>'
+ const number=$('#settings [name=whatsapp]')
+ number.oninput=()=>{
+  const raw=number.value.replace(/[\s()-]/g,'')
+  const digits=/^[6-9]\d{9}$/.test(raw)?'91'+raw:raw.replace(/^\+/,'')
+  const valid=/^[1-9]\d{7,14}$/.test(digits)&&(!digits.startsWith('91')||/^91[6-9]\d{9}$/.test(digits))
+  number.setCustomValidity(raw&&!valid?'Check the WhatsApp number.':'')
+  $('#waPreview').textContent=!raw?'WhatsApp hidden':valid?'Chat destination   +'+digits:'Enter a valid number'
+ }
+ number.oninput()
  $('#settings').onsubmit=e=>{
  e.preventDefault()
  const f=e.target

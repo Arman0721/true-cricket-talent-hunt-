@@ -70,7 +70,7 @@ def exercise(base,password):
         admin.wait_for_selector("#settings")
         admin.fill("#settings [name=whatsapp]","9000000000")
         with admin.expect_response(base+"/api/config") as saved:
-            admin.click("#settings button")
+            admin.click("#settings .whatsappSetting button")
         assert saved.value.ok
         import build
         for route,html in build.render(dashboard()["config"]).items():

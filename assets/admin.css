@@ -410,3 +410,15 @@ div[role=status]{position:fixed;bottom:22px;right:20px;color:white;padding:18px;
 #work button.deleteRow{min-height:36px}
 #record .deleteRow:hover,#work button.deleteRow:hover,#purge button{background:#b52724;color:white;border-color:#b52724}
 #purge button{width:100%;margin-top:12px}
+#edit .editActions{display:flex;gap:10px;align-items:center;margin:12px 0}
+#record #edit .editActions button{flex:1 1 0;min-width:0;margin:0;padding:10px;min-height:44px;justify-content:center}
+#settings .whatsappSetting{padding:18px;border:1px solid #b3d8c9;background:#f2faf6;border-radius:14px}
+#settings .whatsappSetting h2{margin-top:0}
+#waPreview{display:block;color:#086147;font-size:14px;font-weight:800;margin:12px 0}
+#record .deleteRow,#work button.deleteRow{transition:none}
+@media(max-width:570px){
+ #work tr:has([data-delete]) td:nth-child(n+11){display:block}
+ #work tr:has([data-delete]) td:nth-child(11){font-size:11px;color:#595959}
+ #work tr:has([data-delete]) td:nth-child(11)::before{content:"Submitted (UTC)";display:block;font-weight:800}
+ #work tr:has([data-delete]) td button{margin:0;width:100%}
+}

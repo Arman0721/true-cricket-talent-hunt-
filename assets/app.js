@@ -504,7 +504,7 @@ if($('#lookup')){
 
 // Keep the public view in sync without discarding a registration or UTR.
 async function syncPage(){
- if(document.hidden||$('#waPanel')?.hidden===false||$('#screenshot')?.files?.length||signup.open||$('#viewer').open||$('#resume input')?.value||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
+ if(document.hidden||$('#aiPanel')?.hidden===false||$('#waPanel')?.hidden===false||$('#screenshot')?.files?.length||signup.open||$('#viewer').open||$('#resume input')?.value||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
  try{
   const res=await fetch('/revision')
   if(res.ok&&String((await res.json()).version)!==document.body.dataset.version)location.reload()

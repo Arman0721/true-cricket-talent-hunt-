@@ -59,7 +59,11 @@ Pending reviews cannot be archived. Archived profiles are disabled and can be re
 
 After payment approval, use Payment Status, enter the registration ID, open View receipt, confirm the registered mobile number and choose Download Receipt. The PDF is generated on demand with the current registration, payment, schedule and ground fee details. Receipt data is private and excluded from the public ID lookup.
 
-Site settings → Player support controls WhatsApp. Set a ten-digit Indian mobile number or an international number with country code. Leave the field blank to hide the widget. Quick answers run locally. The player chooses whether to open WhatsApp and send a message to the support team.
+Ask TCTH is a browser-based trial assistant. It fits a TF-IDF nearest-neighbour classifier to labelled questions, the current FAQs and public guide headings from /assistant. It answers trial questions using published information and offers a WhatsApp handoff. It has no external model charges or API key. Unknown topics may require the team.
+
+The conversation stays in the browser. The assistant uses the same public registration, payment status and result endpoints as the ordinary website. Only a confirmed registration creates an application. The checkout and approval process is unchanged. Use Clear conversation when sharing a device. The assistant cannot view the roster, approve payments or use staff operations.
+
+Site settings → WhatsApp support controls WhatsApp. Set a ten-digit Indian mobile number or an international number with country code. Leave the field blank to hide the widget. Quick answers run locally. The player chooses whether to open WhatsApp and send a message to the support team.
 
 
 ## Website controls

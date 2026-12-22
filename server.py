@@ -7,7 +7,7 @@ from contextlib import closing,nullcontext
 import gzip,json,re,os,secrets,hashlib,threading,io
 os.chdir(Path(__file__).resolve().parent)
 import database
-import build
+import build,handbook
 states='Andaman and Nicobar Islands|Andhra Pradesh|Arunachal Pradesh|Assam|Bihar|Chandigarh|Chhattisgarh|Dadra and Nagar Haveli and Daman and Diu|Delhi|Goa|Gujarat|Haryana|Himachal Pradesh|Jammu and Kashmir|Jharkhand|Karnataka|Kerala|Ladakh|Lakshadweep|Madhya Pradesh|Maharashtra|Manipur|Meghalaya|Mizoram|Nagaland|Odisha|Puducherry|Punjab|Rajasthan|Sikkim|Tamil Nadu|Telangana|Tripura|Uttar Pradesh|Uttarakhand|West Bengal'.split('|')
 default=dict(fees={'Bowler':999,'Batsman':999,'Wicketkeeper-Batsman':1199,'All-rounder':1199},trials={c:dict(state=s,near=n,tip=t,date='',venue='') for c,s,n,t in build.cities},edits={},images=[],version=1)
 def digest(p,s):
@@ -134,6 +134,14 @@ class Site(SimpleHTTPRequestHandler):
  def do_POST(self):self.dispatch(True)
  def public_page(self,path,c,db):
   if path=='/revision':return self.reply({'version':c['version']})
+  if path=='/assistant':
+   # Only published information. Free-form messages are processed in the browser.
+   pages={**handbook.GUIDES,**handbook.POLICIES,**handbook.SAFETY}
+   return self.reply(dict(trials={name:{k:item.get(k,'') for k in ('date','venue','state')} for name,item in c['trials'].items()},
+      registration=c['info']['registration'],faqs=c['questions'],
+      guidance=[[q,a,'/'+slug+'/'] for slug,(_,_,sections) in pages.items() for q,a in sections],
+      fees=c['fees'],token=TOKEN,states=states,provider=c.get('provider','direct'),
+      checkout=bool(c['merchant']['enabled'] and (phonepe.connected(c) if c.get('provider')=='phonepe' else c['merchant']['upi']))))
   if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN,provider=c.get('provider','direct'),checkout=bool(c['merchant']['enabled'] and (phonepe.connected(c) if c.get('provider')=='phonepe' else c['merchant']['upi']))))
   if path in ('/admin','/admin/'):return self.reply(versioned(Path('admin.html').read_text()),kind='text/html;charset=utf-8')
   if re.fullmatch('/[a-zA-Z0-9-]+[.](webp|svg|js|css|ttf|txt)',path):
@@ -152,7 +160,7 @@ class Site(SimpleHTTPRequestHandler):
 
  def unavailable(self,post,path,message):
   # Never write registrations or credentials to an ephemeral filesystem.
-  if post or path.startswith('/api/') or path=='/options':
+  if post or path.startswith('/api/') or path in ('/options','/assistant'):
    if path not in ('/api/login','/api/dashboard'):
     message='Player services are temporarily unavailable. Please try again later.'
    return self.reply(dict(error=message),503)
