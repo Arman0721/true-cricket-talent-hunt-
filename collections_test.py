@@ -72,6 +72,9 @@ def exercise(base,password):
         with admin.expect_response(base+"/api/config") as saved:
             admin.click("#settings button")
         assert saved.value.ok
+        import build
+        for route,html in build.render(dashboard()["config"]).items():
+            assert html.count('id="waToggle"')==1,route
         player.goto(base+"/trials/jaipur/")
         player.click("#waToggle")
         player.click(".waTopics button:nth-child(2)")
