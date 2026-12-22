@@ -1,145 +1,171 @@
-"""Exercise the Vercel YouPI sandbox on an isolated PostgreSQL cluster."""
-
-import base64
-import io
+"""PhonePe v2 browser and integration tests against isolated PostgreSQL and simulated HTTPS."""
+import hashlib
+import json
 import os
-from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+import time
+from unittest.mock import patch
 
 from smoke_test import run
 
 
 def exercise(base, password):
-    import zxingcpp
-    from PIL import Image
+    import phonepe
+    import server
+    import database
     from playwright.sync_api import sync_playwright
 
-    import database
-    import gateway_core
-    import server
-
+    assert not database.dsn and database.folder.parent.name.startswith(".pgtest-")
     server.Site.log_message = lambda *args: None
-    if os.getenv("GATEWAY_REMOTE_TEST"):
-        gateway_core.__file__ = str(Path.cwd() / "unavailable" / "gateway_core.py")
-    with sync_playwright() as pw:
+    fixture = {"PHONEPE_" + k: "mock" + k for k in phonepe.FIELDS}
+    fixture["PHONEPE_CLIENT_VERSION"] = "1"
+    orders = {}
+
+    class FakePhonePe:
+        def __init__(self, host, timeout):
+            assert host == "api.phonepe.com"
+            self.status = 200
+
+        def request(self, method, path, body, headers):
+            if path == phonepe.AUTH:
+                assert b"client_secret=mockCLIENT_SECRET" in body and method == "POST"
+                self.obj = dict(access_token="local", token_type="O-Bearer", expires_at=time.time()+500)
+                return
+            assert headers["Authorization"] == "O-Bearer local"
+            if path == phonepe.BASE + "/pay":
+                data = json.loads(body)
+                assert method == "POST" and data["paymentFlow"]["type"] == "PG_CHECKOUT"
+                pid = data["merchantOrderId"]
+                assert pid not in orders
+                orders[pid] = dict(orderId="OMO"+pid, amount=data["amount"], state="PENDING", paymentDetails=[])
+                self.obj = dict(**orders[pid], expireAt=int(time.time()+1200)*1000,
+                                redirectUrl="https://mercury.phonepe.com/transact/"+pid)
+            else:
+                assert method == "GET" and path.endswith("/status?details=true")
+                self.obj = orders[path.split("/")[-2]]
+
+        def getresponse(self):
+            return self
+
+        def read(self, limit):
+            return json.dumps(self.obj).encode()
+
+        def close(self):
+            pass
+
+    with patch.dict(os.environ, fixture), patch.object(phonepe, "HTTPSConnection", FakePhonePe), sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
-        ctx = browser.new_context()
-        page = ctx.new_page()
-        admin = ctx.new_page()
+        staff = browser.new_page(viewport={"width": 390, "height": 844})
+        player = browser.new_page(viewport={"width": 390, "height": 844})
         errors = []
-        for item in [page, admin]:
-            item.on("pageerror", lambda e: errors.append(str(e)))
-            item.set_default_timeout(18000)
+        staff.on("dialog", lambda d: d.accept())
+        for page in (staff,player):
+            page.set_default_timeout(14000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
 
-        def capture(p, name):
-            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), name
-            if os.getenv("GATEWAY_SHOTS"):
-                p.screenshot(path=str(Path(os.getenv("GATEWAY_SHOTS")) / (name + ".png")), full_page=True)
+        def post(path, body, code=200, staff_only=False, headers=None):
+            api = (staff if staff_only else player).request
+            response = api.post(base + path, data=body, headers=headers)
+            assert response.status == code, (path, response.status, response.text()[:100])
+            return response.json()
 
-        def post(body, code=200):
-            r = ctx.request.post(base + "/api/gateway", data=body)
-            assert r.status == code, (r.status, r.text()[:100])
-            return r.json()
+        def dashboard():
+            return staff.request.get(base+"/api/dashboard").json()
 
-        def rows():
-            return ctx.request.get(base + "/api/gateway").json()["rows"]
+        def register(plan="partial"):
+            row = post("/register",dict(name="QA Player", phone="9000000000", email="", state="Rajasthan",
+                role="All-rounder", trials=["Jaipur"], fee=1199, payment_plan=plan))
+            return dict(**row,phone="9000000000")
 
-        assert ctx.request.get(base + "/api/gateway").status == 401
-        post({"action": "start"}, 401)
-        page.set_viewport_size({"width": 390, "height": 844})
-        page.goto(base + "/gateway/")
-        page.wait_for_selector("#login")
-        capture(page, "login-mobile")
-        page.fill("[name=user]", "admin123")
-        page.fill("[name=password]", password)
-        page.click("#login button")
-        page.wait_for_selector("#start")
-        old = ctx.request.get(base + "/api/dashboard").json()
-        assert not rows()
-        admin.goto(base + "/gateway/admin/?mode=test")
-        admin.wait_for_selector("#pause")
-        admin.click("#pause")
-        admin.get_by_text("Resume testing").wait_for()
-        post({"action": "start"}, 400)
-        admin.click("#pause")
-        admin.get_by_text("Pause testing").wait_for()
-        post(
-            {
-                "action": "start",
-                "role": "Bowler",
-                "plan": "full",
-                "key": "a" * 32,
-                "amount": 1,
-                "ground": 0,
-            },
-            400,
-        )
-        for role, plan, amount in [
-            ("Bowler", "partial", 199),
-            ("Batsman", "full", 999),
-            ("All-rounder", "full", 1199),
-        ]:
-            page.select_option("#role", role)
-            page.click("#" + plan)
-            with page.expect_response(
-                lambda r: r.url.endswith("/api/gateway") and r.request.method == "POST"
-            ) as answer:
-                page.click("#start")
-            assert answer.value.ok, answer.value.text()[:120]
-            data = answer.value.json()
-            again = post(answer.value.request.post_data_json)
-            assert again["id"] == data["id"]
-            assert data["amount"] == amount
-            fields = parse_qs(
-                urlsplit(
-                    zxingcpp.read_barcode(Image.open(io.BytesIO(base64.b64decode(data["qr"])))).text
-                ).query
-            )
-            assert fields["pa"] == [gateway_core.ACCOUNT] and fields["am"] == [f"{amount}.00"]
-            page.wait_for_selector("#submit")
-            page.reload()
-            page.wait_for_selector("#submit")
-            assert page.inner_text("#paymentId") == data["id"]
-            capture(page, "receipt" + str(amount))
-            ref = {"id": data["id"], "reference": data["reference"]}
-            post(dict(action="approve", **ref), 400)
-            post({"action": "submit", "id": data["id"], "reference": "wrong"}, 400)
-            server.ready = False
-            page.click("#submit")
-            page.locator("#state").get_by_text("Under review").wait_for()
-            assert post(dict(action="submit", **ref))["state"] == "Under review"
-            admin.click("#refresh")
-            admin.wait_for_selector(".entry button")
-            capture(admin, "admin" + str(amount))
-            decision = "Decline" if amount == 999 else "Approve"
-            admin.get_by_role("button", name=decision, exact=True).click()
-            admin.wait_for_selector(".entry button", state="detached")
-            state = "Declined" if amount == 999 else "Approved"
-            assert rows()[0]["state"] == state
-            post(dict(action="approve" if decision == "Decline" else "decline", **ref), 400)
-            page.evaluate("sync()")
-            page.locator("#state").get_by_text(state).wait_for()
-            page.set_viewport_size({"width": 1440, "height": 900})
-            admin.set_viewport_size({"width": 390 if amount == 199 else 1440, "height": 844})
-            print("Passed", role, amount, state, flush=True)
+        def complete(pid, txn, mode="UPI_QR"):
+            order = orders[pid]
+            order.update(state="COMPLETED", paymentDetails=[dict(transactionId=txn,paymentMode=mode,
+                         amount=order["amount"],state="COMPLETED")])
 
-        assert len(rows()) == 3
-        now = ctx.request.get(base + "/api/dashboard").json()
-        assert all(now[k] == old[k] for k in ("config", "players", "events", "rev"))
-        with database.connect() as db:
-            assert db.execute("select count(*) as n from tcth_youpi_tests").fetchone()["n"] == 3
-        admin.set_viewport_size({"width": 1440, "height": 880})
-        admin.goto(base + "/admin/")
-        admin.click('nav [data-tab="3"]')
-        admin.wait_for_selector(".gatewayVendor")
-        capture(admin, "vendor")
-        admin.click('.gatewayVendor a[href="/gateway/admin/"]')
-        admin.click("#exit")
-        admin.wait_for_selector("#login")
-        assert ctx.request.get(base + "/api/gateway").status == 401
-        assert not errors, errors
+        def webhook(pid, code=200, auth=True, **overrides):
+            order = orders[pid]
+            data = dict(merchantOrderId=pid,orderId=order["orderId"],amount=order["amount"],
+                        merchantId=phonepe.env("MERCHANT_ID"),state="COMPLETED")
+            data.update(overrides)
+            signature = hashlib.sha256(b"mockWEBHOOK_USERNAME:mockWEBHOOK_PASSWORD").hexdigest()
+            post(phonepe.WEBHOOK, dict(event="checkout.order.completed",payload=data), code,
+                 headers={"Authorization": signature if auth else "invalid"})
+
+        assert staff.request.get(base+"/api/gateway").status == 410
+        player.goto(base+"/gateway/")
+        assert "/status/" in player.url
+        post("/api/login",dict(user="admin123",password=password),staff_only=True)
+        with patch.dict(os.environ, {"PHONEPE_CLIENT_SECRET":""}):
+            post("/api/provider",dict(provider="phonepe",enabled=True,version=dashboard()["config"]["version"],
+                 password=password),400,True)
+            staff.goto(base+"/admin/#upi")
+            staff.wait_for_selector("#gateSwitch")
+            assert staff.is_disabled("[value=phonepe]")
+            assert staff.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        staff.reload()
+        staff.fill("#gateSwitch [name=password]",password)
+        staff.click("#gateSwitch [value=phonepe]")
+        staff.locator("#gateSwitch [value=phonepe]").filter(has_text="Disable").wait_for()
+        assert "mockCLIENT_SECRET" not in json.dumps(dashboard())
+        row = register()
+        post("/phonepe/start",dict(row,amount=199,phone="9000000001"),403)
+        post("/phonepe/start",dict(row,amount=1),400)
+        player.goto(base+"/status/")
+        player.fill("#lookup [name=player]",row["player"])
+        player.click("#lookup button")
+        player.click("#quickResult summary")
+        player.fill("#resume input",row["phone"])
+        player.click("#resume button")
+        player.route("https://mercury.phonepe.com/**", lambda r: r.fulfill(status=200,body="Local payment page"))
+        player.click("#phonepePay")
+        player.wait_for_url("https://mercury.phonepe.com/**")
+        pid = player.url.split("/")[-1]
+        assert orders[pid]["amount"] == 19900
+        assert post("/phonepe/start",dict(row,amount=199))["id"] == pid
+        assert len(orders) == 1
+        webhook(pid,401,False)
+        webhook(pid,400,merchantId="wrong")
+        webhook(pid,503)
+        assert post("/payment-status",row)["payment"] == "Pending"
+        player.goto(base+"/status/#payment")
+        player.wait_for_selector("#phonepePay")
+        assert not player.locator("#proof").count()
+        assert player.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        complete(pid,"OM01")
+        orders[pid]["paymentDetails"][0]["amount"]=1
+        webhook(pid,400)
+        assert post("/payment-status",row)["payment"] == "Pending"
+        complete(pid,"OM01")
+        webhook(pid)
+        webhook(pid)
+        player.wait_for_selector("#print")
+        status = post("/payment-status",row)
+        assert status["payment"]=="Approved" and status["ground_fee"]==1199 and status["verified"]
+        assert "OM01" not in json.dumps(status)
+        admin = dashboard()
+        assert admin["players"][0]["payment_id"]==pid
+        assert sum(e["action"]=="PhonePe Approved" for e in admin["events"])==1
+        post("/phonepe/start",dict(row,amount=199),400)
+        post("/api/manual-payment",dict(id=admin["players"][0]["id"],revision=admin["players"][0]["revision"],
+             payment="Unpaid", fee=1199),400,True)
+        print("SHA verification, status validation, replay safety and mobile token checkout passed")
+        second = register("full")
+        start = lambda:post("/phonepe/start",dict(second,amount=1199))["id"]
+        failed = start()
+        orders[failed]["state"]="FAILED"
+        assert post("/phonepe/check",second)["state"]=="Failed"
+        assert post("/payment-status",second)["payment"]=="Failed"
+        retry = start()
+        assert retry!=failed and orders[retry]["amount"]==119900
+        complete(retry,"OM02","NET_BANKING")
+        staff.goto(base+"/gateway/admin/?mode=test")
+        staff.get_by_role("button",name="Check status").click()
+        staff.get_by_text("PhonePe status · Approved").wait_for()
+        assert "Test checkout" not in staff.inner_text("body")
+        assert staff.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        assert post("/payment-status",second)["registration"]=="Confirmed"
+        assert not errors,errors
+        print("Full payment, failure/retry, net banking, status recheck and mobile ledger passed")
         browser.close()
-        print("Isolation, login, vendor links, duplicate and conflict checks passed.")
 
 
 if __name__ == "__main__":

@@ -65,6 +65,7 @@ function calculate(){
  $('#later').textContent=role?money(fee)+' at the ground':'Full role fee at the ground'
  $('#amount').innerHTML='<span>Pay online<b>'+money(online)+'</b></span><span>At the ground<b>'+money(ground)+'</b></span><span>Total cost<b>'+money(role?online+ground:null)+'</b></span><small>'+(partial?'The ₹199 token is extra. ':'No token required. ')+'Free T-shirt at the ground after payment approval.</small>'
  const paused=opts.checkout===false&&fee>0
+ if(!paused&&fee>0)$('#amount').insertAdjacentHTML('beforeend','<small>'+(opts.provider==='phonepe'?'PhonePe PG · Automatic payment verification':opts.provider==='youpi'?'YouPI-PG · Submit your UPI reference for bank review':'UPI · Submit your reference for bank review')+'</small>')
  if(paused)$('#amount').insertAdjacentHTML('beforeend','<small>Online payment is paused. Save your ID and return through Payment Status to complete payment later.</small>')
  form.querySelector('[type=submit]').textContent=paused?'Save application →':role&&online?'Continue to pay '+money(online)+' →':'Continue registration →'
  statusText.textContent=''
@@ -185,6 +186,31 @@ if($('.rail')){
 if($('#lookup')){
  const holder=$('#player'),msg=$('#message'),lookup=$('#lookup')
  const safe=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const verification=p=>p.verified?line('Verified · IST',new Date(p.verified).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})):''
+ let nextCheck=0,checking=false
+ async function phonepeRequest(action,body){
+  const res=await fetch('/phonepe/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,...body})})
+  const data=await res.json()
+  if(!res.ok)throw Error(data.error||'Check Payment Status before paying again.')
+  return data
+ }
+ function phonepePanel(pay,p){
+  pay.innerHTML='<div class="youpiReceipt"><b>PhonePe Payment Gateway</b>'+(p.payment_id?'<small>ORDER ID</small><strong>'+safe(p.payment_id)+'</strong>':'')+'</div>'+
+   '<p role="status">'+(p.conflict?'Contact the organiser about this payment. Do not pay again.':
+      p.pending?'Waiting for PhonePe confirmation. If debited, do not pay again. This page updates automatically.':
+      p.failed&&p.can_start?'PhonePe reported a failed payment. If debited, contact the organiser before retrying.':
+      p.can_start?'Choose UPI or another available payment method on PhonePe. Your registration updates after PhonePe confirms the payment.':
+      'Checkout is unavailable. Please return later with your registration ID.')+'</p>'+
+   (p.can_start?'<button id="phonepePay">'+(p.pending?'Resume checkout':'Pay '+money(p.online)+' with PhonePe')+' →</button>':'')
+  if($('#phonepePay'))$('#phonepePay').onclick=async e=>{
+   const button=e.currentTarget
+   button.disabled=true
+   try{
+    const data=await phonepeRequest('start',{amount:p.online})
+    if(button.isConnected)location.assign(data.url)
+   }catch(err){pay.querySelector('[role=status]').textContent=err.message;button.disabled=false}
+  }
+ }
  let credentials,reviewTimer,lastProfile,recipient,amount,payment_id,sequence=0
  const line=(k,v)=>'<div><small>'+safe(k)+'</small><strong>'+safe(v)+'</strong></div>'
  function tokenDetails(p){
@@ -209,6 +235,13 @@ if($('#lookup')){
     throw Error(p.error)
    }
    try{sessionStorage.setItem('trialProfile',JSON.stringify(credentials))}catch{}
+   if(p.pending&&!p.conflict&&!checking&&Date.now()>nextCheck){
+    nextCheck=Date.now()+10000
+    checking=true
+    phonepeRequest('check',{}).then(result=>{
+     if(result.state!=='Pending'&&ticket===sequence)view(null,true)
+    }).catch(()=>{nextCheck=Date.now()+20000}).finally(()=>{checking=false})
+   }
    const check=()=>{if(document.hidden||$('#proof input')?.value)reviewTimer=setTimeout(check,3000);else view(null,true)}
    reviewTimer=setTimeout(check,3000)
    const signature=JSON.stringify(p)
@@ -217,7 +250,7 @@ if($('#lookup')){
    $('.lookup').hidden=true;holder.hidden=false
    const paid=p.payment==='Verified',review=p.payment==='Under review',cancel=p.status==='Cancelled'
    holder.innerHTML='<div class="tag">Player centre</div><h1>'+safe(p.name)+'</h1><div class="profileLayout"><article><small>YOUR REGISTRATION ID</small><h3>'+safe(p.player)+'</h3><button id="copy">Copy ID</button> '+(!paid&&!review&&!cancel?'<button id="goPay">Go to payment ↓</button>':'')+'<p>Save this ID for payment status. Use your registered mobile number to check trial results.</p>'+
-    line('Registration',cancel?'Cancelled':paid?'Successfully registered':p.payment==='Rejected'?'Incomplete · check the review note':'Pending payment verification')+line(p.token_fee?'Partial payment · Token':p.payment_plan==='full'?'Full payment':'Payment',paid?'Approved':p.payment==='Rejected'?'Declined':p.payment)+tokenDetails(p)+line('Trial status',p.status)+line('Playing role',p.role)+line('Trial cities',p.trials)+
+    line('Registration',cancel?'Cancelled':paid?'Successfully registered':p.payment==='Rejected'?'Incomplete · check the review note':'Pending payment verification')+line(p.token_fee?'Partial payment · Token':p.payment_plan==='full'?'Full payment':'Payment',paid?'Approved':p.payment==='Rejected'?'Declined':p.payment)+verification(p)+tokenDetails(p)+line('Trial status',p.status)+line('Playing role',p.role)+line('Trial cities',p.trials)+
     '<div class="panelActions"><button id="refreshProfile">Refresh</button><button id="leave">Back to status &amp; results</button></div></article><article><div class="tag">'+(p.token_fee?'Partial payment · Token':p.payment_plan==='full'?'Full payment':'Registration fee')+'</div><h2>'+money(p.online)+'</h2>'+(p.payment_plan!=='legacy'&&!cancel?'<p class="groundNote">'+(p.ground==='Due'?'Pay the full '+money(p.fee)+' separately at the ground. ':'No extra token or ground fee. ')+(p.shirt==='Collected'?'Free T-shirt collected.':paid?'Show your ID at the ground to collect your free T-shirt.':'Payment approval includes a free T-shirt at the ground.')+'</p>':'')+'<div id="pay"></div></article></div>'
    if($('#goPay'))$('#goPay').onclick=()=>$('#pay').parentElement.scrollIntoView({behavior:'smooth'})
    $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(p.player);$('#copy').textContent='ID copied'}catch{window.prompt('Copy your ID',p.player)}}
@@ -227,6 +260,7 @@ if($('#lookup')){
    if(cancel)pay.textContent='Application cancelled. Do not pay.'
    else if(paid)pay.innerHTML='<h3>✓ Registration successful</h3><p>Payment approved. Wait for your invitation before booking travel.</p>'+p.schedule.map(s=>line(s.city,[s.date,s.venue].filter(Boolean).join(' · ')||'To be announced')).join('')+'<button id="print">Print confirmation</button>'
    else if(review)pay.innerHTML='<h3>Payment under review</h3>'+'<p>We will check the credit against the bank statement. Do not pay again. This page updates automatically.</p>'
+   else if(p.provider==='phonepe')phonepePanel(pay,p)
    else if(p.can_submit===false)pay.innerHTML='<p>Online payments are paused. Keep your registration ID and check Payment Status later. Do not transfer money to any other account.</p>'
    else{
     pay.innerHTML=(p.provider==='youpi'?'<div class="youpiReceipt"><b>YouPI-PG · UPI checkout</b><small>PAYMENT ID</small><strong>'+safe(p.payment_id)+'</strong></div>':'')+(p.payment==='Rejected'?'<p class="warn">Payment declined. Check your bank record before submitting another reference. Do not pay twice.</p>':'')+(p.uri?'<img class="qr" alt="Scan to pay by UPI" src="'+(p.qrUrl||'data:image/png;base64,'+p.qr)+'">'+line('Recipient',p.payee)+line('UPI ID',p.upi)+(p.qrUrl?'<p>Enter '+money(p.online)+' if your app asks for the amount.</p>':'')+'<a class="btn payLink" href="'+safe(p.uri)+'">Pay with UPI →</a><ol><li>Scan the QR or open a supported UPI app such as Google Pay or PhonePe.</li><li>Check the recipient and '+money(p.online)+' in your app. Pay once only. Never share your PIN or OTP.</li><li>Open the successful transaction and copy its 12-digit UPI reference (UTR). Submit below for manual verification.</li></ol>':'<p>New payments are paused. If already paid, submit your reference below.</p>')+
@@ -299,13 +333,13 @@ if($('#lookup')){
       line('Grade',t.grade)+line('Score',t.score==null?'—':t.score+' / 100')).join(''):
       '<p>No published result for this number yet. Check the registered mobile number or try again later.</p>'
     }else{
-     const actions={'Under review':'Your payment is being checked. Do not pay again.',Approved:'Payment approved. Your registration is confirmed.',Unpaid:'Payment pending.',Declined:'Check your bank statement before submitting another reference. Do not pay twice.'}
+     const actions={Pending:'Waiting for confirmation from PhonePe. Do not pay again if debited.','Check required':'Contact the organiser before paying again.',Failed:'PhonePe reported a failed payment. If debited, contact the organiser before retrying.','Under review':'Your payment is being checked. Do not pay again.',Approved:'Payment approved. Your registration is confirmed.',Unpaid:'Payment pending. If debited, check the status before trying again.',Declined:'Check your bank statement before submitting another reference. Do not pay twice.'}
      const cancelled=info.registration==='Cancelled'
      quick.dataset.state=cancelled?'Cancelled':info.payment
      quick.innerHTML=identity(info.name,info.trials.includes(',')?'Trial cities':'Trial city',info.trials)+
-      line(info.token_fee?'Token · '+money(info.token_fee):info.payment_plan==='full'?'Full · '+money(info.fee):'Payment status',info.payment)+line('Registration',info.registration)+tokenDetails(info)+'<p>'+safe(cancelled?'Registration cancelled. Do not pay.':info.payment_plan!=='legacy'&&info.payment==='Approved'?(info.ground==='Due'?'Token approved. Pay '+money(info.fee)+' at the ground. ':'Payment complete. ')+(info.shirt==='Eligible'?'Show your TCTH ID to collect your free T-shirt.':'Free T-shirt collected.'):actions[info.payment])+'</p>'
-     if(!cancelled&&['Unpaid','Declined'].includes(info.payment)){
-      quick.insertAdjacentHTML('beforeend','<details><summary>Continue to payment</summary><form id="resume"><label>Confirm your registered mobile number<input name="phone" type="tel" pattern="[6-9][0-9]{9}" maxlength="10" required></label><button>Open payment →</button></form></details>')
+      line(info.token_fee?'Token · '+money(info.token_fee):info.payment_plan==='full'?'Full · '+money(info.fee):'Payment status',info.payment)+line('Registration',info.registration)+verification(info)+tokenDetails(info)+'<p>'+safe(cancelled?'Registration cancelled. Do not pay.':info.payment_plan!=='legacy'&&info.payment==='Approved'?(info.ground==='Due'?'Token approved. Pay '+money(info.fee)+' at the ground. ':'Payment complete. ')+(info.shirt==='Eligible'?'Show your TCTH ID to collect your free T-shirt.':'Free T-shirt collected.'):actions[info.payment])+'</p>'
+     if(!cancelled&&['Unpaid','Declined','Pending','Failed'].includes(info.payment)){
+      quick.insertAdjacentHTML('beforeend','<details><summary>'+(info.payment==='Pending'?'View or resume payment':'Continue to payment')+'</summary><form id="resume"><label>Confirm your registered mobile number<input name="phone" type="tel" pattern="[6-9][0-9]{9}" maxlength="10" required></label><button>Open payment →</button></form></details>')
       $('#resume').onsubmit=e=>{
        e.preventDefault()
        credentials={player,phone:e.target.elements.phone.value}

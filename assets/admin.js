@@ -1,3 +1,4 @@
+const gatewayName={youpi:'YouPI-PG',direct:'Direct UPI',phonepe:'PhonePe PG'}
 const $=s=>document.querySelector(s),work=$('#work'),login=$('#login'),panel=$('#panel')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const names=['Overview','Registrations','Payments','UPI settings','Role fees','Trial cities','Page editor','Images','Archive','Activity log','Password','Homepage','Custom pages','Site settings','FAQs','Result Maker','Attendance']
@@ -298,8 +299,10 @@ function bindGround(r,change){
  const {paid,issued,method,reference}=f.elements
  const refresh=setupMethod(f,()=>paid.checked)
  paid.onchange=refresh
+ if($('#manualPayment')){
  f.oninput=()=>{$('#manualPayment button').disabled=true}
  $('#manualPayment').oninput=()=>{f.querySelector('button').disabled=true}
+ }
  f.onsubmit=e=>{
   e.preventDefault()
   if(!confirm('Update '+r.name+'? Ground fee '+(!r.token_fee?'not required':paid.checked?currency(r.fee)+' received':'not collected')+' · T-shirt '+(issued.checked?'collected':'not collected')))return
@@ -310,9 +313,10 @@ function paymentEditor(r){
  const ref=r.utr||r.receipt
  const info=groundEditor(r)+(r.token_fee?'<h3>Registration token · '+currency(r.token_fee)+'</h3>':'')+((ref||r.verified||r.payment_method)?'<div class="paymentInfo">'+
  (ref?'<strong>'+esc(r.utr?'UPI reference':r.payment_method+' receipt')+' · '+esc(ref)+'</strong>':'')+
- (r.payment_id?'<div class="orderId">'+(r.provider==='youpi'?'YouPI-PG':'Direct UPI')+' · '+esc(r.payment_id)+'</div>':'')+
+ (r.payment_id?'<div class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</div>':'')+
  (r.payee?'<div>Receiving UPI ID · '+esc(r.payee)+'</div>':'')+
- (r.verified?'<div>Approved '+esc(r.verified.slice(0,16))+' UTC</div>':'')+'</div>':'')
+ (r.verified?'<div>Approved '+esc(new Date(r.verified.replace(' ','T')+'Z').toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))+' IST</div>':'')+'</div>':'')
+ if(r.payment_method==='PhonePe')return info+'<p>Automatically verified by PhonePe. This receipt is read-only.</p>'
  if(r.archived)return info
  if(r.payment==='Under review')return info+decisions(r)
  return info+'<form id="manualPayment"><div class="cols"><label>Payment status<select name="payment">'+
@@ -356,6 +360,7 @@ function record(r){
   }else{
    bindGround(r,change)
    const f=$('#manualPayment')
+   if(f){
    const refresh=setupMethod(f,()=>f.elements.payment.value==='Verified'&&(r.token_fee||+f.elements.fee.value>0))
    f.elements.payment.onchange=f.elements.fee.oninput=refresh
    f.onsubmit=e=>{
@@ -364,7 +369,7 @@ function record(r){
     if(!r.token_fee&&!+obj.fee&&obj.payment!=='Verified')return showError('Select Approved for a free registration.')
     if(!confirm('Save '+paymentLabel(obj.payment)+' for '+r.name+' ('+currency(r.token_fee||obj.fee)+')? This updates the player’s status.'))return
     change('manual-payment',{...obj,fee:+obj.fee})
-   }
+   }}
   }
  }
  if(!review){
@@ -428,24 +433,36 @@ function accountCard(account={},active=false){
 function gateway(){
  work.innerHTML='<form id="bank"><div class="sectionTitle"><h2>Receiving accounts</h2><button type="button" id="addVendor">+ Add vendor / UPI</button></div><p>Use a separate row for each UPI ID, including additional IDs for the same vendor. Only the selected account is shown to players. A saved QR must match the account ID. Each checkout generates its own QR with the selected amount.</p><div id="accounts"></div><label><input name="enabled" type="checkbox" '+(c.merchant.enabled?'checked':'')+'> Accept UPI payments through the selected gateway</label>'+input('password','Confirm admin password','','password','required autocomplete="current-password"')+'<button type="submit">Save payment settings</button></form>'
  const current=c.provider||'direct'
+ const pp=data.phonepe
+ if(current==='phonepe'){
+  $('#bank [name=enabled]').closest('label').hidden=true
+  $('#bank h2').textContent='Saved UPI accounts'
+  $('#bank p').textContent='These accounts are for Direct UPI and YouPI-PG only. Manage your PhonePe settlement bank account in PhonePe Business.'
+ }
  const vendor=(id,name,description)=>{
   const active=current===id&&c.merchant.enabled
-  return '<div class="vendorLine"><div><strong>'+name+'</strong><span class="'+(active?'on':'')+'">'+(active?'Enabled':'Disabled')+'</span><p>'+description+'</p></div><button name="provider" value="'+id+'" class="'+(active?'secondary':'')+'">'+(active?'Disable':'Enable')+'</button></div>'
+  return '<div class="vendorLine"><div><strong>'+name+'</strong><span class="'+(active?'on':'')+'">'+(active?'Enabled':'Disabled')+'</span><p>'+description+'</p></div><button name="provider" '+(id==='phonepe'&&!pp.ready&&!active?'disabled':'')+' value="'+id+'" class="'+(active?'secondary':'')+'">'+(active?'Disable':'Enable')+'</button></div>'
  }
  work.insertAdjacentHTML('afterbegin','<form id="gateSwitch" class="gatewayVendor"><div class="sectionTitle"><h2>Payment gateways</h2><a href="/gateway/admin/">Gateway admin ↗</a></div>'+
-  '<p>New payments go to <b>'+esc(c.merchant.upi||'the account you save below')+'</b>. Only one gateway can be enabled at a time.</p>'+
-  vendor('direct','Direct UPI','Original QR and UPI app checkout.')+
-  vendor('youpi','YouPI-PG','Reference-based checkout with a unique payment ID.')+
-  '<p>Verify credits in your bank statement before approval. Switching gateways keeps all saved receiving accounts and previous payments.</p>'+
+  '<p>'+(c.merchant.enabled?'Live checkout · <b>'+gatewayName[current]+'</b>'+(current==='phonepe'?' · Merchant '+esc(pp.merchant):' · '+esc(c.merchant.upi)):'Online payments paused')+'</p>'+
+  vendor('phonepe','PhonePe PG',!pp.ready?'Setup required · Add production credentials below.':current==='phonepe'&&c.merchant.enabled&&!data.connected?'Connection changed. Disable and reconnect.':'Hosted checkout · Automatic status checks for UPI and supported bank payments.')+
+  vendor('youpi','YouPI-PG','UPI QR with payment ID · Verify the bank credit manually.')+
+  vendor('direct','Direct UPI','Original UPI checkout · Verify the bank credit manually.')+
+  '<p>Enabling a gateway switches new orders to it. In-progress PhonePe orders stay linked to PhonePe.</p>'+
   input('password','Admin password to change gateway','','password','required autocomplete="current-password"')+
-  '<div class="vendorLinks"><a href="/gateway/admin/">Review live payments →</a> <a href="/gateway/">Test checkout ↗</a></div></form>')
+  '<div class="vendorLinks"><a href="/gateway/admin/">Review live payments →</a></div></form>'+
+  '<details class="phonepeSetup" '+(!pp.ready?'open':'')+'><summary>PhonePe PG · '+(!pp.production?'Production only':!pp.ready?'Setup required':data.connected?'Credentials checked':'Ready to connect')+'</summary>'+
+  '<p>Use the live PhonePe Business dashboard. Only orders created through PhonePe PG can be verified automatically. Set up the settlement bank account with PhonePe.</p>'+
+  (pp.missing.length?'<p>Missing Vercel Production variables</p><code>'+pp.missing.map(esc).join('<br>')+'</code>':'')+
+  '<p>In Developer Settings create a SHA webhook for <b>checkout.order.completed</b> and <b>checkout.order.failed</b>.</p><code>'+esc(pp.webhook)+'</code>'+
+  '<p>Match the webhook username and password in Vercel. Set the numeric client version, redeploy and enable PhonePe PG here. Keep credentials private.</p></details>')
  $('#gateSwitch').onsubmit=async e=>{
   e.preventDefault()
   const button=e.submitter
   if(!button||button.disabled)return
   const provider=button.value, enabled=!(current===provider&&c.merchant.enabled)
-  if(!confirm(enabled?'Enable '+(provider==='youpi'?'YouPI-PG':'Direct UPI')+' for new payments? This switches off the other gateway.':'Pause new online payments? Existing payments stay available for review.'))return
-  const buttons=e.target.querySelectorAll('button')
+  if(!confirm(enabled?'Enable '+gatewayName[provider]+' for new payments? This replaces the current checkout.':'Pause new online payments? Existing payments stay available for review.'))return
+  const buttons=e.target.querySelectorAll('button:enabled')
   buttons.forEach(b=>b.disabled=true)
   try{
    await request('provider',{provider,enabled,password:e.target.elements.password.value,version:c.version})
@@ -471,7 +488,7 @@ function gateway(){
 }
 function paymentCards(list){
  const area=$('.scroll')
- area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>UPI reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving UPI ID<br><b>'+esc(r.payee)+'</b></p>'+(r.payment_id?'<p class="orderId">'+(r.provider==='youpi'?'YouPI-PG':'Direct UPI')+' · '+esc(r.payment_id)+'</p>':'')+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
+ area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>UPI reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving UPI ID<br><b>'+esc(r.payee)+'</b></p>'+(r.payment_id?'<p class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</p>':'')+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
  area.querySelectorAll('[data-decision]').forEach(button=>button.onclick=async()=>{
  const item=list.find(r=>r.id===Number(button.dataset.id))
  const buttons=button.parentElement.querySelectorAll('button')

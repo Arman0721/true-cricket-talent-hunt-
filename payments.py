@@ -1,6 +1,6 @@
 from cms import require
 import segno,io,base64,re,time,secrets
-import live_payments
+import live_payments,phonepe
 from handbook import TOKEN
 
 def account(r):
@@ -46,6 +46,9 @@ def profile(r,c,db):
  result={k:r[k] for k in ('name','player','trials','role','status','fee','payment')}
  result.update(account(r))
  result['schedule']=[dict(city=k,date=v['date'],venue=v['venue']) for k,v in c['trials'].items() if k in r['trials'].split(', ')]
+ if r['verified']:result['verified']=r['verified'].isoformat()+'Z'
+ if r['payment'] in ('Unpaid','Rejected') and not r['archived'] and r['status']!='Cancelled':
+  if phonepe.profile(db,r['player'],c,result):return result
  m=c['merchant']
  result['can_submit']=bool(m.get('upi'))
  if not m['enabled'] and r['payment'] in ('Unpaid','Rejected'):
@@ -93,12 +96,17 @@ def quick_status(site,db,d,trial=False):
  code=d.get('player','').strip().upper()
  require(re.fullmatch(r'(?:TCTH)?[0-9]{6}|TCT-[A-F0-9]{16}',code),'Enter your complete registration ID or the six digits of your TCTH ID.')
  if re.fullmatch(r'[0-9]{6}',code):code='TCTH'+code
- row=db.execute('select name,trials,payment,status,fee,payment_plan,token_fee,ground_paid_at,shirt_at from registrations where player=? and not archived',(code,)).fetchone()
+ row=db.execute('select name,trials,payment,status,fee,payment_plan,token_fee,ground_paid_at,shirt_at,verified from registrations where player=? and not archived',(code,)).fetchone()
  if not row:
   return site.reply(dict(error='Code not found. Check your registration ID and try again.'),404)
  paid=row['payment']=='Verified'
  result='Cancelled' if row['status']=='Cancelled' else ('Confirmed' if paid else 'Pending')
- return site.reply(dict(name=row['name'],trials=row['trials'],payment={'Verified':'Approved','Rejected':'Declined'}.get(row['payment'],row['payment']),registration=result,**account(row)))
+ payment={'Verified':'Approved','Rejected':'Declined'}.get(row['payment'],row['payment'])
+ if row['payment'] in ('Unpaid','Rejected'):
+  last=db.execute('select state from tcth_phonepe_orders where player=? order by created desc limit 1',(code,)).fetchone()
+  if last and last['state'] in ('Pending','Mismatch'):payment='Pending' if last['state']=='Pending' else 'Check required'
+  elif last and last['state']=='Failed' and row['payment']=='Unpaid':payment='Failed'
+ return site.reply(dict(name=row['name'],trials=row['trials'],payment=payment,registration=result,verified=row['verified'].isoformat()+'Z' if paid and row['verified'] else None,**account(row)))
 def player_request(site,db,path,d,c):
  key=(site.client_address[0],str(d.get('player',''))[:25])
  now=time.time()
@@ -111,7 +119,18 @@ def player_request(site,db,path,d,c):
  if not r or r['archived']:
   attempts[key]=failures+[now]
   return site.reply(dict(error='Player ID or mobile number not recognised.'),403)
+ if path=='/phonepe/start':
+  result=phonepe.start(db,r,c,d['amount'])
+  db.commit()
+  return site.reply(result)
+ if path=='/phonepe/check':
+  order=phonepe.pending(db,r['player'])
+  db.commit()
+  state=phonepe.reconcile(db,order['id']) if order else r['payment']
+  db.commit()
+  return site.reply(dict(state=state))
  if path=='/payment':
+  require(not phonepe.pending(db,r['player']),'Check your PhonePe payment first. Do not pay again.')
   if not c['merchant']['enabled'] and not d.get('payment_id'):
    return site.reply(dict(error='Online payments paused. Refresh to resume a previous payment.'),409)
   if not d.get('payment_id') and d.get('recipient') and d['recipient']!=c['merchant']['upi']:
@@ -172,8 +191,11 @@ def manage(db,path,d,c,check):
  check(r)
  pid=r['player']
  require(d.get('revision')==r['revision'],'This registration changed. Close it and refresh before saving.')
+ if path!='/api/ground':
+  require(not phonepe.pending(db,pid),'Reconcile the outstanding PhonePe payment before editing this registration.')
  if path=='/api/ground':ground_update(db,r,d)
  elif path=='/api/manual-payment':
+  require(r['payment_method']!='PhonePe','Verified PhonePe receipts cannot be overwritten manually.')
   record_payment(db,r,d)
  elif path=='/api/archive':
   check(type(d['archive'])==bool and (not d['archive'] or r['payment']!='Under review'))

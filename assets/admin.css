@@ -394,3 +394,8 @@ div[role=status]{position:fixed;bottom:22px;right:20px;color:white;padding:18px;
 .gatewayVendor .vendorLinks{margin:16px 0 0}
 .gatewayVendor input{max-width:400px}
 .orderId{overflow-wrap:anywhere}
+.phonepeSetup{background:white;border:1px solid var(--line);border-radius:14px;padding:20px;margin:16px 0;overflow-wrap:anywhere}
+.phonepeSetup summary{font-weight:800;cursor:pointer}
+.phonepeSetup code{display:block;background:#f6f5f2;border-radius:8px;padding:12px;font-size:13px;user-select:all}
+.gatewayVendor .vendorLine>div{flex:1;min-width:min(100%,225px)}
+.gatewayVendor button:disabled{opacity:.5;cursor:not-allowed}

@@ -20,7 +20,7 @@ GUIDES = {
  'registration-policies': ('Registration policy', 'Trial preferences, fees and confirmation.', [
   ('Before submitting', AGE+' Enter the player’s full name, a reachable mobile number, state, playing role and preferred trial cities. Email is optional. Check the spelling and number carefully.'),
   ('Full or partial payment', 'Full payment covers the entire role fee online, with nothing due at the trial. With partial payment, you pay a separate ₹199 token online and the full role fee at the ground. The token is not deducted. Choosing multiple cities on one application does not increase the amount. A fee for a later event would need a separate invitation and explanation.'),
-  ('How confirmation works', 'Save the TCTH ID issued when you submit the form. After paying the amount shown on your QR, submit the 12-digit UPI reference. The organiser verifies the credit. Approval confirms registration and entitles you to one free T-shirt at the ground. Under review means the check is still in progress. Do not pay twice.'),
+  ('How confirmation works', 'Save the TCTH ID issued when you submit the form. For PhonePe PG checkout, wait for automatic confirmation from PhonePe. For a direct UPI or YouPI QR, submit the 12-digit reference so the organiser can verify the credit. Approval confirms registration and entitles you to one free T-shirt at the ground. Under review means the check is still in progress. Do not pay twice.'),
   ('Changes and reporting', 'If your details are wrong, ask the organiser to correct the existing entry. A confirmed registration does not reserve a particular session. Dates and grounds may change because of weather, safety or availability. Check your invitation before travelling.')]),
  'state-league': ('State-level matches', 'What a shortlist invitation can lead to.', [
   ('After a city trial', 'Selectors may invite shortlisted players to play in a state-level round. The invitation should identify the age group, match format, reporting time, location and any separate cost. Wait for those details before making arrangements.'),
@@ -96,7 +96,7 @@ def fee_table(fees):
 
 def pathway():
  stages=[
- ('Registration and city trials','Choose your cities and role, choose full payment or the ₹199 token and submit your UPI reference. Wait for an invitation. At check-in, pay any ground fee due and collect your free T-shirt. Coaches assess technique, game awareness, fitness and composure.','guide','Trial day guide'),
+ ('Registration and city trials','Choose your cities and role, choose full payment or the ₹199 token and follow the payment instructions. Wait for an invitation. At check-in, pay any ground fee due and collect your free T-shirt. Coaches assess technique, game awareness, fitness and composure.','guide','Trial day guide'),
  ('State-level matches','Shortlisted players may receive a match invitation. Selectors can then assess partnerships, shot selection, bowling plans and decisions in the field.','state-league','State round'),
  ('Selection camp','A further invitation may bring players together for training and assessment. Check the document list, age group and schedule before travelling.','mandatory-documents','Document checklist'),
  ('Player draft','If a draft takes place, eligible players form a pool. Teams select according to performance and the roles they need to fill.','national-league','How a draft works'),

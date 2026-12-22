@@ -36,9 +36,9 @@ def youpi(db, payment_id, amount, merchant, snapshot=None, reference=None):
 def validate_provider(db, config):
     if config.get("provider") != "youpi" or not config["merchant"]["enabled"]:
         return
-    from gateway import ensure
-
-    ensure(db)
+    if not db.execute("select to_regclass('tcth_youpi_runtime') as ready").fetchone()["ready"]:
+        db.execute("create table if not exists tcth_youpi_runtime(version text primary key, modules jsonb not null)")
+        db.execute("alter table tcth_youpi_runtime enable row level security")
     m = config["merchant"]
     require(m.get("upi") and not m["upi"].lower().endswith("@invalid"), "Choose a real receiving UPI ID.")
     # Check both core operations before switching. No live order or funds are created.
@@ -50,6 +50,7 @@ def validate_provider(db, config):
 def open_order(db, row, config):
     m = config["merchant"]
     provider = config.get("provider", "direct")
+    require(provider in ("direct","youpi"), "Reopen Payment Status.")
     amount = row["token_fee"] or row["fee"]
     old = db.execute(
         """select * from tcth_live_payments where player=? and provider=? and upi=?
@@ -132,18 +133,20 @@ def decision(db, row, state):
 
 def dashboard_rows(db):
     # Only the latest matching receipt is public to authenticated staff; no runtime snapshots.
-    return db.execute("""select r.*,r.xmin::text as revision, p.payment_id,p.provider
+    return db.execute("""select r.*,r.xmin::text as revision, coalesce(a.id,p.payment_id) as payment_id,
+      case when a.id is not null then 'phonepe' else p.provider end as provider
       from registrations r left join lateral (
        select payment_id,provider from tcth_live_payments
        where player=r.player and utr=r.utr and state=r.payment order by updated desc limit 1
-      ) p on true order by r.id desc""")
+      ) p on true left join tcth_phonepe_orders a on a.player=r.player and a.transaction_id=r.receipt
+        and r.payment_method='PhonePe' order by r.id desc""")
 
 
 def staff_view(db, config):
     """Only current, actionable transactions and original receipts, without personal contact fields."""
     rows = list(
         db.execute(
-            """select p.payment_id as id,p.provider,p.amount,p.utr as reference,
+            """select * from (select p.payment_id as id,p.provider,p.amount,p.utr as reference,
           p.upi,p.created,p.updated,r.id as reg_id,r.player,r.name,r.role,r.payment_plan as plan,
           r.xmin::text as revision,
           case p.state when 'Verified' then 'Approved' when 'Rejected' then 'Declined'
@@ -152,7 +155,11 @@ def staff_view(db, config):
         where not r.archived and p.state<>'Superseded'
           and (p.state<>'Open' or (r.payment in ('Unpaid','Rejected') and r.status<>'Cancelled'
              and p.provider=? and p.upi=? and p.amount=coalesce(nullif(r.token_fee,0),r.fee)))
-        order by (p.state='Under review') desc,p.updated desc limit 500""",
+        union all
+        select a.id,'phonepe',a.amount,a.transaction_id,coalesce(a.method,'PhonePe PG'),
+               a.created,a.updated,r.id,r.player,r.name,r.role,r.payment_plan,r.xmin::text,a.state
+          from tcth_phonepe_orders a join registrations r on a.player=r.player
+        ) ledger order by (state in ('Under review','Mismatch')) desc,updated desc limit 500""",
             (config.get("provider", "direct"), config["merchant"].get("upi", "")),
         )
     )

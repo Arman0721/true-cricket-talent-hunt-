@@ -109,16 +109,36 @@ For optional browser coverage, install Playwright with `python -m pip install pl
 
 ## Player payments and provider controls
 
-Open `/admin/#upi` and use **UPI settings → Payment gateways**. The admin password is required to enable a provider or disable the current one. Enabling Direct UPI or YouPI-PG disables the other for new checkouts. The saved account list is shared and retained. An administrator can pause new payments and still reconcile existing references.
+Open `/admin/#upi` and use **UPI settings → Payment gateways**. The admin password is required to enable a provider or disable the current one. Enabling PhonePe PG, Direct UPI or YouPI-PG replaces the previous provider for new checkouts. The saved account list is shared and retained. An administrator can pause new payments and still reconcile existing references.
 
 Each authenticated player checkout uses the configured role fee or separate ₹199 token. YouPI generates a payment ID, amount-specific QR and UPI intent. Direct UPI keeps its original flow. Neon stores the order ID, original recipient, amount, provider, time and receipt state in `tcth_live_payments`. An open payment ID can still receive its matching claim after a provider switch. Admin decisions update the order, registration, player status and audit log together.
 
-**Manual verification is required.** The site checks that the 12-digit UTR is not already claimed, and matches the player, payment ID, amount and receiving account against the stored order. Only the receiving bank can confirm credit. Match the UTR, recipient and amount to a successful credit before choosing Approve in Payments or `/gateway/admin/`. Decline allows a new attempt. A UPI ID does not provide bank API access. This integration does not use SMS observers or automatically approve transfers.
+**Manual verification is required for Direct UPI and YouPI-PG.** The site checks that the 12-digit UTR is not already claimed, and matches the player, payment ID, amount and receiving account against the stored order. Only the receiving bank can confirm credit. Match the UTR, recipient and amount to a successful credit before choosing Approve in Payments or `/gateway/admin/`. Decline allows a new attempt. A UPI ID does not provide bank API access. This integration does not use SMS observers or automatically approve transfers.
 
-## YouPI implementation and sandbox
+## YouPI implementation
 
 The server runs the manual session repository, money, UPI URI and state modules of [YouPI-PG 405327c](https://github.com/youpi-pg/YouPI-PG/tree/405327c27d78ae9d0dccdb1e2d2426cefc359477) in an isolated QuickJS runtime. The source is loaded from a sibling checkout or pinned GitHub revision and verified against SHA-256 digests. Verified modules are cached in private PostgreSQL storage. Temporary SQLite holds one session for the duration of a request. Neon retains the session across deployments. YouPI is experimental. Enabling it first checks the QR parameters and manual review transition without making a transfer.
 
-The admin-only test checkout stays at `/gateway/`. Test history and pause controls are at `/gateway/admin/?mode=test`. The sandbox uses an invalid recipient and separate tables, has a 20-attempt rolling daily limit and a five-minute QR lifetime. Do not scan test QRs to send money. A test decision never updates a player.
+The test checkout has been retired. `/gateway/` opens the player payment page. `/gateway/admin/` lists live orders for authenticated staff.
 
-Run `python live_payment_test.py` and `python gateway_test.py` with the browser test prerequisites for isolated end-to-end checks of the player integration and sandbox. No bank transfer is made.
+## PhonePe PG automatic confirmation
+
+This integration uses [PhonePe Standard Checkout v2](https://developer.phonepe.com/payment-gateway/website-integration/standard-checkout/api-integration/api-integration-website) for one direct merchant. Configure payment methods and the settlement bank in PhonePe Business. Transferring money directly to a saved UPI ID or bank account does not generate a PhonePe PG order.
+
+1. In the PhonePe Business production dashboard, open Developer Settings. Create a [SHA webhook](https://developer.phonepe.com/payment-gateway/website-integration/standard-checkout/api-integration/api-reference/webhook) at `https://true-cricket-talent-hunt-hg7f.vercel.app/api/phonepe/webhook` for `checkout.order.completed` and `checkout.order.failed`. Use dedicated webhook credentials.
+2. In the Vercel project serving this domain, add the six Production variables below. Keep secrets private. Redeploy.
+3. Open `/admin/#upi` and enable PhonePe PG with the admin password. The server requests a production OAuth token before switching. An authentication failure keeps the previous checkout. Verify webhook delivery and compare a controlled payment with the live merchant dashboard before relying on it. If the site domain changes, update ORIGIN in phonepe.py and the registered webhook together.
+4. Review pending orders at `/gateway/admin/`. Check status requests a fresh provider lookup subject to a ten-second cooldown. Keep the same merchant credentials until outstanding orders finish, even after pausing or switching. Never collect a second payment for an unresolved debit.
+
+| Production variable | Source |
+| --- | --- |
+| PHONEPE_CLIENT_ID | PhonePe live API client |
+| PHONEPE_CLIENT_SECRET | Live client secret |
+| PHONEPE_CLIENT_VERSION | Numeric client version |
+| PHONEPE_MERCHANT_ID | Same account's merchant ID |
+| PHONEPE_WEBHOOK_USERNAME | Dedicated SHA webhook username |
+| PHONEPE_WEBHOOK_PASSWORD | Dedicated SHA webhook password |
+
+The backend computes the amount in paise from the saved registration. A webhook or returning player's payment page triggers the [Order Status API](https://developer.phonepe.com/payment-gateway/website-integration/standard-checkout/api-integration/api-reference/order-status). Approval requires a matching completed order and completed payment with a unique transaction ID and exact amount. The server records the receipt, verification timestamp and audit event in one database transaction. The live ledger displays times in IST. Failed attempts permit retry. Webhooks never grant credit on their own. A payment confirmation is distinct from settlement, refunds and disputes, which are managed through PhonePe.
+
+Run `python live_payment_test.py` and `python gateway_test.py` with the browser test prerequisites. These checks use disposable data and simulated PhonePe responses without sending money.

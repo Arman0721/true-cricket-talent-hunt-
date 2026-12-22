@@ -61,13 +61,21 @@ def uid(conn):
  raise RuntimeError('Unable to reserve a registration ID')
 def request_tables(db):
  # Keep retry receipts and login limits across separate Vercel workers.
- if db.execute("select to_regclass('tcth_live_payments') is not null and to_regclass('tcth_submissions') is not null and to_regclass('tcth_login_limits') is not null as done").fetchone()['done']:
+ if db.execute("select to_regclass('tcth_phonepe_orders') is not null and to_regclass('tcth_live_payments') is not null and to_regclass('tcth_submissions') is not null and to_regclass('tcth_login_limits') is not null as done").fetchone()['done']:
   return
  db.execute("""create table if not exists tcth_submissions(
    request_key text primary key, payload_hash text not null,
    player text not null references registrations(player) on delete cascade);
   create table if not exists tcth_login_limits(
    client_key text primary key, failures integer not null, expires_at timestamptz not null);
+  create table if not exists tcth_phonepe_orders(
+   id text primary key,player text not null references registrations(player) on update cascade,
+   merchant text not null,provider_id text unique not null,transaction_id text unique,method text,
+   amount integer not null check(amount>0),url text,expire_at timestamptz not null,
+   state text not null default 'Pending' check(state in ('Pending','Approved','Failed','Mismatch')),
+   created timestamptz not null default now(),updated timestamptz not null default now(),checked timestamptz);
+  create unique index if not exists tcth_one_phonepe on tcth_phonepe_orders(player) where state in ('Pending','Mismatch');
+  alter table tcth_phonepe_orders enable row level security;
   create table if not exists tcth_live_payments(
    payment_id text primary key, player text not null references registrations(player) on update cascade on delete cascade,
    provider text not null check(provider in ('direct','youpi')),

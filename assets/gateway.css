@@ -29,21 +29,6 @@ button,.btn{min-height:44px;padding:12px 18px;font-size:14px;font-weight:800}
 ol{padding-left:25px;margin:22px 0 28px}
 li{padding:0 0 16px 8px;color:#555}
 li::marker{font-weight:800;color:#906001}
-.plans{gap:12px;margin:18px 0;grid-template-columns:1fr 1fr}
-.plans button{display:block;text-align:left;background:white;border:1px solid #d9d8d2;padding:14px;font-size:13px;min-width:0}
-.plans button[aria-pressed=true]{background:#fff8e1;box-shadow:inset 0 0 0 1px #e6ad12;border-color:#e6ad12}
-.plans strong{display:block;font-size:23px;margin-top:5px}
-.ticket{text-align:center}
-.ticket .label{justify-content:center}
-.placeholder{margin:38px auto 26px;display:grid;place-items:center;border-radius:30%;width:92px;height:92px;background:#171717;color:var(--gold);font:44px var(--display);transform:rotate(-6deg)}
-#empty p{max-width:280px;margin:12px auto 50px}
-#qr{width:min(210px,90%);border:1px solid var(--line);border-radius:12px}
-#scan p,#hint,#paymentId{font-size:13px;margin:10px 0}
-dl{margin:18px 0}
-dl div,.row,footer{justify-content:space-between}
-dl div{padding:10px 0;border-top:1px solid var(--line)}
-dd{font-weight:800;margin:0}
-#state{color:#825000}
 footer{padding:28px 0 42px;color:#67645b;font-size:13px}
 .provider p,.provider h2,.row h2{margin:0}
 .provider p{margin-top:6px;font-size:14px}
@@ -74,3 +59,8 @@ footer{padding:28px 0 42px;color:#67645b;font-size:13px}
  .plans button{padding:10px}.plans strong{font-size:20px}
  .plain,.btn{padding:10px 13px}footer{font-size:12px}
 }
+
+.provider p{overflow-wrap:anywhere}
+.provider>div{min-width:0}
+.pill[data-state="Mismatch"],.pill[data-state="Failed"]{background:#ffe6e1;color:#982914}
+.pill[data-state="Pending"]{background:#fff0c5;color:#744900}

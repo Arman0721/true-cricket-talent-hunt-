@@ -14,7 +14,7 @@ def digest(p,s):
  return hashlib.pbkdf2_hmac('sha256',p.encode(),bytes.fromhex(s),600000).hex()
 from database import DB,init,uid
 from payments import TOKEN,account,merchant,manage,record_payment,audit,player_request,profile,quick_status
-import cms,results,live_payments
+import cms,results,live_payments,phonepe
 def initial_settings():
  password=os.environ.get('TCTH_ADMIN_PASSWORD','')
  if not password and not database.dsn and os.isatty(0):
@@ -127,7 +127,7 @@ class Site(SimpleHTTPRequestHandler):
  def do_POST(self):self.dispatch(True)
  def public_page(self,path,c,db):
   if path=='/revision':return self.reply({'version':c['version']})
-  if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN,checkout=bool(c['merchant']['enabled'] and c['merchant']['upi'])))
+  if path=='/options':return self.reply(dict(states=states,cities=list(c['trials']),fees=c['fees'],token=TOKEN,provider=c.get('provider','direct'),checkout=bool(c['merchant']['enabled'] and (phonepe.connected(c) if c.get('provider')=='phonepe' else c['merchant']['upi']))))
   if path in ('/admin','/admin/'):return self.reply(Path('admin.html').read_bytes(),kind='text/html;charset=utf-8')
   if re.fullmatch('/[a-zA-Z0-9-]+[.](webp|svg|js|css|ttf|txt)',path):
    img=db.execute('select * from media where name=?',(path[1:],)).fetchone() if db else None
@@ -159,7 +159,15 @@ class Site(SimpleHTTPRequestHandler):
  def dispatch(self,post):
   try:
    path=urlsplit(self.path).path
-   if not post and path.rstrip('/') in ('/gateway','/gateway/admin'):
+   if path==phonepe.WEBHOOK and (not post or not phonepe.authorized(self.headers)):
+    return self.reply(dict(error='Unauthorized'),401)
+   if path=='/api/gateway':return self.reply(dict(error='Test checkout retired.'),410)
+   if not post and path.rstrip('/')=='/gateway':
+    self.send_response(302)
+    self.send_header('Location','/status/#payment')
+    self.end_headers()
+    return
+   if not post and path.rstrip('/')=='/gateway/admin':
     return self.reply(Path('gateway.html').read_bytes(),kind='text/html;charset=utf-8')
    # Bundled scripts, styles and fonts have no database overrides.
    if not post and re.fullmatch(r'/[a-zA-Z0-9-]+[.](js|css|ttf|txt)',path):
@@ -180,17 +188,28 @@ class Site(SimpleHTTPRequestHandler):
    if isinstance(self,handler) and not database.dsn:
     raise database.SetupRequired(database.MISSING)
    ensure_ready()
-   if path in ('/api/gateway','/api/live-payments'):
-    import gateway
+   if path==phonepe.WEBHOOK:
+    with closing(DB()) as db,db:
+     phonepe.webhook(db,d)
+     db.commit()
+     return self.reply(dict(ok=True))
+   if post and path in ('/phonepe/start','/phonepe/check'):
+    with closing(DB()) as db,db:
+     config=json.loads(db.execute('select config from settings').fetchone()['config'])
+     return player_request(self,db,path,d,config)
+   if path in ('/api/live-payments','/api/phonepe/check'):
     jar=SimpleCookie(self.headers.get('Cookie',''))
     token=jar['tcth'].value if 'tcth' in jar else ''
     with closing(DB()) as db,db:
      if not authenticated(db,token):return self.reply(dict(error='Please sign in.'),401)
+     if path=='/api/phonepe/check':
+      check(post)
+      state=phonepe.reconcile(db,d['id'])
+      db.commit()
+      return self.reply(dict(state=state))
+     check(not post)
      config=json.loads(db.execute('select config from settings').fetchone()['config'])
-     if path=='/api/live-payments':
-      check(not post)
-      return self.reply(live_payments.staff_view(db,config))
-     return gateway.handle(self,db,config,post,d)
+     return self.reply(dict(live_payments.staff_view(db,config),phonepe=phonepe.setup(),connected=phonepe.connected(config)))
    # Static page and photo reads do not share mutable request state.
    with (lock if post else nullcontext()),closing(DB()) as db,db:
     # Guard read-modify-write operations across separate function instances.
@@ -262,7 +281,7 @@ class Site(SimpleHTTPRequestHandler):
      rev=db.execute('select coalesce(max(id),0) as rev from history').fetchone()['rev']
      if path=='/api/revision':return self.reply(dict(rev=rev,version=c['version']))
      pages=build.render({**c,'layouts':{}})
-     return self.reply(dict(config=c,token=TOKEN,pageImages={k:cms.page_images(v) for k,v in pages.items()},states=states,rev=rev,events=list(db.execute('select * from history order by id desc limit 250')),assets=assets(c),pages={k:fields(v) for k,v in pages.items()},players=[dict(r,**account(r)) for r in live_payments.dashboard_rows(db)]))
+     return self.reply(dict(config=c,phonepe=phonepe.setup(),connected=phonepe.connected(c),token=TOKEN,pageImages={k:cms.page_images(v) for k,v in pages.items()},states=states,rev=rev,events=list(db.execute('select * from history order by id desc limit 250')),assets=assets(c),pages={k:fields(v) for k,v in pages.items()},players=[dict(r,**account(r)) for r in live_payments.dashboard_rows(db)]))
     if not post and path=='/api/result-template.xlsx':
      return self.reply(results.template(db),kind='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     check(post)
@@ -280,6 +299,7 @@ class Site(SimpleHTTPRequestHandler):
      manage(db,path,d,c,check)
     elif path=='/api/delete':
      check(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']))
+     cms.require(not db.execute('select 1 from tcth_phonepe_orders where player=?',(d['player'],)).fetchone(),'Keep registrations with PhonePe orders archived for reconciliation.')
      deleted=db.execute("delete from registrations where archived and player=? and payment in ('Unpaid','Rejected') returning player",(d['player'],)).fetchone()
      check(deleted)
      db.execute("delete from history where player=?",(d['player'],))
@@ -292,15 +312,18 @@ class Site(SimpleHTTPRequestHandler):
      cms.require(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']),'Incorrect admin password.')
      if path=='/api/provider':
       provider=d['provider']
-      cms.require(provider in ('direct','youpi') and type(d['enabled']) is bool,'Select a valid gateway.')
-      cms.require(c['merchant'].get('upi') or not d['enabled'],'Save a receiving account first.')
+      cms.require(provider in ('direct','youpi','phonepe') and type(d['enabled']) is bool,'Select a valid gateway.')
+      if provider=='phonepe' and d['enabled']:phonepe.activate(c)
+      cms.require(provider=='phonepe' or c['merchant'].get('upi') or not d['enabled'],'Save a receiving account first.')
       c['provider']=provider
       c['merchant']['enabled']=d['enabled']
-     else:cms.gateway(db,c,d)
+     else:
+      if c.get('provider')=='phonepe':d['enabled']=c['merchant']['enabled']
+      cms.gateway(db,c,d)
      live_payments.validate_provider(db,c)
      c['version']+=1
      db.execute('update settings set config=?',(json.dumps(c),))
-     audit(db,'Payment settings changed','',c.get('provider','direct')+' · '+('Enabled' if c['merchant']['enabled'] else 'Disabled')+' · '+c['merchant']['upi'])
+     audit(db,'Payment settings changed','',c.get('provider','direct')+' · '+('Enabled' if c['merchant']['enabled'] else 'Disabled')+('' if c.get('provider')=='phonepe' else ' · '+c['merchant']['upi']))
     elif path in ('/api/config','/api/image','/api/remove-photo'):
      if d['version']!=c['version']:return self.reply(dict(error='Site changed. Reload before saving.'),409)
      if path=='/api/config':
@@ -345,6 +368,7 @@ class Site(SimpleHTTPRequestHandler):
    # Log the class and SQLSTATE only. Driver messages can contain private data.
    print('Database error',type(error).__name__,error.sqlstate,flush=True)
    return self.unavailable(post,path,'Database request failed. Check the database schema and Vercel logs.')
+  except phonepe.Unavailable:self.reply(dict(error=phonepe.UNAVAILABLE),503)
   except cms.Invalid as error:self.reply(dict(error=str(error)),400)
   except (ValueError,TypeError,KeyError,AttributeError,IndexError):self.reply(dict(error='Check your details and try again.'),400)
 
