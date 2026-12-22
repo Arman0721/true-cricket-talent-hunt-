@@ -211,75 +211,137 @@ if($('#lookup')){
    }catch(err){pay.querySelector('[role=status]').textContent=err.message;button.disabled=false}
   }
  }
- let checkoutMethod='upi'
+ let checkoutMethod='upi',tick,uploading=false
+ const hasDraft=()=>!!($('#proof [name=utr]')?.value||$('#screenshot')?.files?.length||uploading)
+ function countdown(p){
+  clearInterval(tick)
+  if(!p.expires_at||!$('#countdown'))return
+  const deadline=Date.now()+(p.expires_at-p.server_time)*1000
+  function update(){
+   if(!$('#countdown')){clearInterval(tick);return}
+   const seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000))
+   $('#countdown').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')
+   $('#countdown').classList.toggle('ending',seconds<=60)
+   if(!seconds){
+    clearInterval(tick)
+    if($('#paymentChoices'))$('#paymentChoices').replaceChildren()
+    if($('#expired'))$('#expired').hidden=false
+    if($('#phonepePay'))$('#phonepePay').hidden=true
+   }
+  }
+  tick=setInterval(update,500)
+  update()
+ }
+ function appLinks(uri){
+  const query=uri.slice(uri.indexOf('?')+1)
+  const android=/Android/i.test(navigator.userAgent)
+  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+  const apps=[
+   ['Google Pay','G','com.google.android.apps.nbu.paisa.user','gpay://upi/pay'],
+   ['PhonePe','पे','com.phonepe.app','phonepe://pay'],
+   ['Paytm','pay','net.one97.paytm','paytmmp://pay']
+  ]
+  return apps.map(([label,mark,pkg,scheme],i)=>{
+   const href=android?'intent://pay?'+query+'#Intent;scheme=upi;package='+pkg+';end':ios?scheme+'?'+query:'#paymentQR'
+   return '<a class="upiApp app'+i+'" href="'+safe(href)+'"><span aria-hidden="true">'+mark+'</span>'+label+'</a>'
+  }).join('')+'<a class="upiApp" href="'+safe(android||ios?uri:'#paymentQR')+'"><span aria-hidden="true">UPI</span>Other UPI</a>'
+ }
+ async function screenshotData(file){
+  if(!file)return
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('Select a PNG, JPG or WebP up to 10 MB.')
+  const url=URL.createObjectURL(file)
+  try{
+   const image=new Image()
+   image.src=url
+   await image.decode()
+   const scale=Math.min(1,1600/Math.max(image.naturalWidth,image.naturalHeight))
+   const canvas=document.createElement('canvas')
+   canvas.width=Math.round(image.naturalWidth*scale)
+   canvas.height=Math.round(image.naturalHeight*scale)
+   const context=canvas.getContext('2d')
+   context.fillStyle='white';context.fillRect(0,0,canvas.width,canvas.height)
+   context.drawImage(image,0,0,canvas.width,canvas.height)
+   return canvas.toDataURL('image/jpeg',.9)
+  }finally{URL.revokeObjectURL(url)}
+ }
+ function proofForm(pay,p,review=false){
+  const bank=p.provider==='bank'
+  const form='<form id="proof" method="post">'+(review?'':'<label>'+(bank?'Bank reference':'UPI reference (UTR)')+'<input name="utr" required autocomplete="off" '+(bank?'pattern="[a-zA-Z0-9]{8,30}" maxlength="30" placeholder="IMPS or NEFT reference"':'inputmode="numeric" pattern="[0-9]{12}" maxlength="12" placeholder="12 digits"')+'></label>')+
+   '<label class="uploadButton" for="screenshot"><span aria-hidden="true">↑</span><span id="fileName">Upload screenshot'+(review?'':' · optional')+'</span></label>'+
+   '<small>Payment receipt only. Hide your balance and PIN.</small><div class="uploadError" role="alert"></div><button>'+(review?'Attach screenshot':'Submit for verification')+'</button></form>'+
+   '<input type="file" id="screenshot" form="proof" accept="image/png,image/jpeg,image/webp" aria-label="Payment screenshot" '+(review?'required':'')+'>'
+  pay.insertAdjacentHTML('beforeend',form)
+  const file=$('#screenshot'),f=$('#proof'),button=f.querySelector('button')
+  const original=$('#fileName').textContent
+  file.onchange=()=>{
+   $('#fileName').textContent=file.files[0]?.name||original
+   f.querySelector('.uploadError').textContent=''
+  }
+  f.onsubmit=async e=>{
+   e.preventDefault()
+   if(uploading)return
+   uploading=button.disabled=true
+   const label=button.textContent
+   button.textContent='Submitting…'
+   try{
+    const screenshot=await screenshotData(file.files[0])
+    if(!f.isConnected)return
+    await view(review?null:f.elements.utr.value,false,review?'/proof':'/payment',screenshot)
+   }catch(err){f.querySelector('.uploadError').textContent=err.message}
+   finally{uploading=button.disabled=false;button.textContent=label}
+  }
+ }
  function manualPanel(pay,p){
   const bank=p.provider==='bank'
   const switcher=p.bank_available?'<div class="methodChoice"><button id="selectUPI" aria-pressed="'+!bank+'">UPI / QR</button><button id="selectBank" aria-pressed="'+bank+'">Bank transfer</button></div>':''
-  const label=bank?'IMPS / NEFT':p.provider==='youpi'?'YouPI-PG · UPI checkout':'Direct UPI'
-  const order='<div class="youpiReceipt"><b>'+label+'</b><small>PAYMENT ID</small><strong>'+safe(p.payment_id)+'</strong></div>'
-  const details=bank&&p.bank?line('Account holder',p.bank.name)+line('Bank',p.bank.bank)+line('Account number',p.bank.number)+line('IFSC',p.bank.ifsc)+
-    '<button class="copyPayment" id="copyAccount">Copy account number</button><ol><li>Transfer '+money(p.online)+' by IMPS or NEFT. Verify the beneficiary name in your bank app first.</li><li>Submit the successful transfer reference below. Do not pay by UPI as well.</li></ol>':
-    p.uri?'<img class="qr" alt="Scan to pay by UPI" src="data:image/png;base64,'+p.qr+'">'+line('Recipient',p.payee)+line('UPI ID',p.upi)+
-    '<button class="copyPayment" id="copyAccount">Copy UPI ID</button><a class="btn payLink" href="'+safe(p.uri)+'">Pay with UPI →</a>'+
-    (/Android/i.test(navigator.userAgent)?'<div class="upiApps">'+[['Google Pay','com.google.android.apps.nbu.paisa.user'],['PhonePe','com.phonepe.app'],['Paytm','net.one97.paytm']].map(([name,app])=>'<a href="intent://pay?'+safe(p.uri.split('?')[1])+'#Intent;scheme=upi;package='+app+';end">'+name+'</a>').join('')+'</div>':'')+
-    '<ol><li>Scan the QR or choose an installed UPI app. If an app does not open, use the QR or copy the UPI ID.</li><li>Check the recipient and '+money(p.online)+'. Pay once only. Never share your PIN or OTP.</li><li>Submit the successful 12-digit UPI reference for manual verification.</li></ol>':
-    '<p>New payments are paused. If already paid, submit your reference below.</p>'
-  pay.innerHTML=switcher+order+(p.payment==='Rejected'?'<p class="warn">Receipt declined. Check your bank statement before retrying. Do not pay twice.</p>':'')+details+
-    '<form id="proof"><label>'+(bank?'Bank reference (IMPS / NEFT)':'UPI reference (UTR)')+'<input name="utr" autocomplete="off" required '+(bank?'pattern="[a-zA-Z0-9]{8,30}" maxlength="30" placeholder="8–30 letters and digits"':'inputmode="numeric" pattern="[0-9]{12}" maxlength="12" placeholder="12 digits"')+'></label><button>Submit for verification</button></form>'
+  const details=bank&&p.bank?'<div class="bankDetails">'+line('Account holder',p.bank.name)+line('Bank',p.bank.bank)+line('Account number',p.bank.number)+line('IFSC',p.bank.ifsc)+
+    '<button class="copyPayment" id="copyAccount">Copy account number</button></div>':
+    p.uri?'<div class="payGrid"><div class="scanBlock"><img id="paymentQR" class="qr" alt="Scan with your UPI app" src="data:image/png;base64,'+p.qr+'"><small id="scanHint">Scan with any UPI app</small></div>'+
+    '<div class="upiBlock"><b>Pay with UPI</b><div class="upiApps">'+appLinks(p.uri)+'</div>'+
+    '<div class="payee">'+safe(p.payee)+'<button title="Copy UPI ID" id="copyAccount">'+safe(p.upi)+' <span>Copy</span></button></div></div></div>':''
+  pay.innerHTML=switcher+(p.payment==='Rejected'?'<p class="warn">Reference declined. Check your bank before paying again.</p>':'')+
+    '<div id="paymentChoices">'+details+'</div>'+
+    (p.expires_at?'<div id="expired" hidden><b>QR expired</b><p>Already paid? Submit your reference below. Do not pay twice.</p><button id="renew">Get a new QR</button></div>':!details?'<p>New payments are paused. Submit your reference if already paid.</p>':'')
   if($('#copyAccount'))$('#copyAccount').onclick=async e=>{
    const value=bank?p.bank.number:p.upi
-   try{await navigator.clipboard.writeText(value);e.target.textContent='Copied ✓'}catch{window.prompt('Copy',value)}
+   const button=e.currentTarget
+   try{await navigator.clipboard.writeText(value);(button.querySelector('span')||button).textContent='Copied ✓'}catch{window.prompt('Copy',value)}
   }
+  pay.querySelectorAll('a[href="#paymentQR"]').forEach(a=>a.onclick=e=>{
+   e.preventDefault()
+   $('#scanHint').textContent='Scan in '+(a.classList.contains('app0')?'Google Pay':a.classList.contains('app1')?'PhonePe':a.classList.contains('app2')?'Paytm':'your UPI app')
+   $('#paymentQR').scrollIntoView({block:'nearest'})
+  })
   if(p.bank_available){
    const switchTo=method=>{
-    if((bank?'bank':'upi')===method)return
-    if($('#proof input').value&&!confirm('Clear the reference and change payment method?'))return
+    if((bank?'bank':'upi')===method||uploading)return
+    if(hasDraft()&&!confirm('Clear your draft and change payment method?'))return
     checkoutMethod=method;view(null,true)
    }
    $('#selectUPI').onclick=()=>switchTo('upi')
    $('#selectBank').onclick=()=>switchTo('bank')
   }
-  $('#proof').onsubmit=async e=>{
-   e.preventDefault()
-   const button=e.target.querySelector('button')
-   if(button.disabled)return
+  if($('#renew'))$('#renew').onclick=async e=>{
+   if(hasDraft()){msg.textContent='Submit your reference or clear your draft first.';msg.scrollIntoView({block:'nearest'});return}
+   const button=e.currentTarget
    button.disabled=true
-   try{await view(e.target.elements.utr.value)}finally{button.disabled=false}
+   try{await view(null,false,'/renew')}finally{button.disabled=false}
   }
- }
- function refundPanel(pay,p){
-  if(!p.received)return
-  const available=p.received-p.refunded
-  const history=p.refunds.map(r=>line('Refund #'+r.id+' · '+r.state,money(r.amount))).join('')
-  pay.insertAdjacentHTML('beforeend','<section class="refundBox"><h3>Refunds</h3>'+history+
-    (p.reserved?'<p>Your request is being processed. Approved requests are marked Returned once the organiser records the payout.</p>':
-      available?'<details><summary>Request a refund</summary><p>We review requests individually. Never share a PIN, OTP or bank password.</p><form id="refundRequest"><label>Amount (up to '+money(available)+')<input name="amount" type="number" min="1" max="'+available+'" step="1" required></label><label>Reason<textarea name="reason" maxlength="350" required></textarea></label><button>Submit request</button><p role="alert"></p></form></details>':'<p>All payments have been returned.</p>')+'</section>')
-  const f=$('#refundRequest')
-  if(f)f.onsubmit=async e=>{
-   e.preventDefault()
-   const btn=f.querySelector('button')
-   btn.disabled=true
-   try{
-    const res=await fetch('/refund',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,amount:Number(f.elements.amount.value),reason:f.elements.reason.value})})
-    const result=await res.json()
-    if(!res.ok)throw Error(result.error)
-    await view()
-   }catch(error){f.querySelector('[role=alert]').textContent=error.message}finally{btn.disabled=false}
-  }
+  proofForm(pay,p)
  }
  let credentials,reviewTimer,lastProfile,recipient,amount,payment_id,sequence=0
  const line=(k,v)=>'<div><small>'+safe(k)+'</small><strong>'+safe(v)+'</strong></div>'
  function tokenDetails(p){
   if(p.payment_plan==='legacy')return ''
   return line('Ground fee · '+p.ground,money(p.ground_fee))+line('Total cost',money(p.total))+
-   line('Amount received',money(p.received))+(p.refunded?line('Refunded',money(p.refunded))+line('Net paid',money(p.received-p.refunded)):'')+line('Free T-shirt',p.shirt)
+   line('Amount received',money(p.received))+line('Free T-shirt',p.shirt)
  }
- async function view(utr,watch=false){
+ async function view(utr,watch=false,path='/profile',screenshot){
   const ticket=++sequence
   clearTimeout(reviewTimer)
   msg.textContent=''
   try{
-   const resp=await fetch(utr?'/payment':'/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,utr,recipient,amount,payment_id,method:checkoutMethod})})
+   const resp=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...credentials,utr,screenshot,recipient,amount,payment_id,method:checkoutMethod})})
    const p=await resp.json()
    if(ticket!==sequence)return
    if(!resp.ok){
@@ -298,37 +360,38 @@ if($('#lookup')){
      if(result.state!=='Pending'&&ticket===sequence)view(null,true)
     }).catch(()=>{nextCheck=Date.now()+20000}).finally(()=>{checking=false})
    }
-   const check=()=>{if(document.hidden||$('#proof input')?.value)reviewTimer=setTimeout(check,3000);else view(null,true)}
+   const check=()=>{if(document.hidden||hasDraft())reviewTimer=setTimeout(check,3000);else view(null,true)}
    reviewTimer=setTimeout(check,3000)
-   const signature=JSON.stringify(p)
-   if(watch&&lastProfile===signature)return
+   const signature=JSON.stringify({...p,server_time:undefined})
+   if(watch&&(lastProfile===signature||(hasDraft()&&p.payment_id===payment_id&&p.expires_at)))return
    lastProfile=signature;recipient=p.upi;amount=p.online;payment_id=p.payment_id
    $('.lookup').hidden=true;holder.hidden=false
    const paid=p.payment==='Verified',review=p.payment==='Under review',cancel=p.status==='Cancelled'
-   holder.innerHTML='<div class="tag">Player centre</div><h1>'+safe(p.name)+'</h1><div class="profileLayout"><article><small>YOUR REGISTRATION ID</small><h3>'+safe(p.player)+'</h3><button id="copy">Copy ID</button> '+(!paid&&!review&&!cancel?'<button id="goPay">Go to payment ↓</button>':'')+'<p>Save this ID for payment status. Use your registered mobile number to check trial results.</p>'+
-    line('Registration',cancel?'Cancelled':paid?'Successfully registered':p.payment==='Rejected'?'Incomplete · check the review note':'Pending payment verification')+line(p.token_fee?'Partial payment · Token':p.payment_plan==='full'?'Full payment':'Payment',paid?'Approved':p.payment==='Rejected'?'Declined':p.payment)+verification(p)+tokenDetails(p)+line('Trial status',p.status)+line('Playing role',p.role)+line('Trial cities',p.trials)+
-    '<div class="panelActions"><button id="refreshProfile">Refresh</button><button id="leave">Back to status &amp; results</button></div></article><article><div class="tag">'+(p.token_fee?'Partial payment · Token':p.payment_plan==='full'?'Full payment':'Registration fee')+'</div><h2>'+money(p.online)+'</h2>'+(p.payment_plan!=='legacy'&&!cancel?'<p class="groundNote">'+(p.ground==='Due'?'Pay the full '+money(p.fee)+' separately at the ground. ':'No extra token or ground fee. ')+(p.shirt==='Collected'?'Free T-shirt collected.':paid?'Show your ID at the ground to collect your free T-shirt.':'Payment approval includes a free T-shirt at the ground.')+'</p>':'')+'<div id="pay"></div></article></div>'
-   if($('#goPay'))$('#goPay').onclick=()=>$('#pay').parentElement.scrollIntoView({behavior:'smooth'})
-   $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(p.player);$('#copy').textContent='ID copied'}catch{window.prompt('Copy your ID',p.player)}}
-   $('#refreshProfile').onclick=()=>view()
+   clearInterval(tick)
+   const kind=p.token_fee?'Trial token':'Trial fee'
+   const timer=p.expires_at?'<span class="timer" title="Payment time remaining"><span aria-hidden="true">◷</span> <b id="countdown">05:00</b></span>':''
+   holder.innerHTML='<section class="checkout"><div class="bill youpiReceipt"><div><small>'+kind+'</small><h1>'+money(p.online)+'</h1></div>'+timer+
+    '<div class="payer"><b>'+safe(p.name)+'</b><button id="copy" title="Copy registration ID">'+safe(p.player)+' <span>Copy</span></button></div></div>'+
+    '<div class="checkoutBody"><div class="trialLine">'+safe(p.role)+' · '+safe(p.trials)+(p.ground==='Due'?' · '+money(p.fee)+' due at ground':'')+'</div>'+
+    '<div id="pay"></div><details class="orderDetails"><summary>Registration details</summary>'+
+    line('Registration',cancel?'Cancelled':paid?'Confirmed':'Pending')+line('Payment',paid?'Approved':p.payment==='Rejected'?'Declined':p.payment)+verification(p)+tokenDetails(p)+
+    (p.payment_id?'<div class="orderNumber"><small>Payment ID</small><strong>'+safe(p.payment_id)+'</strong></div>':'')+
+    '</details><div class="panelActions"><button id="leave">← Back to status</button><button id="refreshProfile">Refresh ↻</button></div></div></section>'
+   $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(p.player);$('#copy span').textContent='Copied ✓'}catch{window.prompt('Copy your ID',p.player)}}
+   $('#refreshProfile').onclick=()=>{if(!hasDraft()||confirm('Clear your draft and refresh?'))view()}
    $('#leave').onclick=()=>{++sequence;clearTimeout(reviewTimer);try{sessionStorage.removeItem('trialProfile')}catch{};if(location.hash)location.replace('/status/');else location.reload()}
    const pay=$('#pay')
    if(cancel)pay.textContent='Application cancelled. Do not pay.'
    else if(paid)pay.innerHTML='<h3>✓ Registration successful</h3><p>Payment approved. Wait for your invitation before booking travel.</p>'+p.schedule.map(s=>line(s.city,[s.date,s.venue].filter(Boolean).join(' · ')||'To be announced')).join('')+'<button id="print">Print confirmation</button>'
-   else if(review)pay.innerHTML='<h3>Payment under review</h3>'+'<p>We will check the credit against the bank statement. Do not pay again. This page updates automatically.</p>'
+   else if(review){
+    pay.innerHTML='<h3>Payment under review</h3><p>Do not pay again. Your status will update here.</p>'
+    if(p.has_proof)pay.insertAdjacentHTML('beforeend','<p>✓ Screenshot attached</p>')
+    else if(p.payment_id)proofForm(pay,p,true)
+   }
    else if(p.provider==='phonepe')phonepePanel(pay,p)
    else if(p.can_submit===false)pay.innerHTML='<p>Online payments are paused. Keep your registration ID and check Payment Status later. Do not transfer money to any other account.</p>'
    else manualPanel(pay,p)
-   if(paid){
-    if(p.refunded>0){
-     const note=p.refunded===p.received?'Payment refunded in full.':'Partially refunded · '+money(p.refunded)+' returned.'
-     const heading=pay.querySelector('h3')
-     if(heading)heading.textContent=note
-     const description=pay.querySelector('p')
-     if(description)description.textContent='Your registration status is shown separately. Contact the organiser if your trial plans have changed.'
-    }
-    refundPanel(pay,p)
-   }
+   countdown(p)
    if($('#print'))$('#print').onclick=()=>window.print()
    if(!watch)window.scrollTo(0,0)
   }catch(e){if(watch){reviewTimer=setTimeout(()=>view(null,true),10000);return}msg.textContent=e.message;msg.scrollIntoView({block:'center'})}
@@ -393,11 +456,10 @@ if($('#lookup')){
      const cancelled=info.registration==='Cancelled'
      quick.dataset.state=cancelled?'Cancelled':info.payment
      quick.innerHTML=identity(info.name,info.trials.includes(',')?'Trial cities':'Trial city',info.trials)+
-      line(info.token_fee?'Token · '+money(info.token_fee):info.payment_plan==='full'?'Full · '+money(info.fee):'Payment status',info.payment)+line('Registration',info.registration)+verification(info)+tokenDetails(info)+'<p>'+safe(cancelled?'Registration cancelled. Do not pay.':info.refunded>0?'Refund recorded. See Receipt & refunds for details.':info.payment_plan!=='legacy'&&info.payment==='Approved'?(info.ground==='Due'?'Token approved. Pay '+money(info.fee)+' at the ground. ':'Payment complete. ')+(info.shirt==='Eligible'?'Show your TCTH ID to collect your free T-shirt.':'Free T-shirt collected.'):actions[info.payment])+'</p>'
-     const refundable=info.payment==='Approved'&&info.received>0
-     if(info.refund_state)quick.insertAdjacentHTML('beforeend',line('Latest refund',info.refund_state))
-     if(refundable||(!cancelled&&['Unpaid','Declined','Pending','Failed'].includes(info.payment))){
-      quick.insertAdjacentHTML('beforeend','<details><summary>'+(refundable?'Receipt &amp; refunds':info.payment==='Pending'?'View or resume payment':'Continue to payment')+'</summary><form id="resume"><label>Confirm your registered mobile number<input name="phone" type="tel" pattern="[6-9][0-9]{9}" maxlength="10" required></label><button>'+(refundable?'View receipt':'Open payment')+' →</button></form></details>')
+      line(info.token_fee?'Token · '+money(info.token_fee):info.payment_plan==='full'?'Full · '+money(info.fee):'Payment status',info.payment)+line('Registration',info.registration)+verification(info)+tokenDetails(info)+'<p>'+safe(cancelled?'Registration cancelled. Do not pay.':info.payment_plan!=='legacy'&&info.payment==='Approved'?(info.ground==='Due'?'Token approved. Pay '+money(info.fee)+' at the ground. ':'Payment complete. ')+(info.shirt==='Eligible'?'Show your TCTH ID to collect your free T-shirt.':'Free T-shirt collected.'):actions[info.payment])+'</p>'
+     const receipt=info.payment==='Approved'&&info.received>0
+     if(receipt||(!cancelled&&['Unpaid','Declined','Pending','Failed'].includes(info.payment))){
+      quick.insertAdjacentHTML('beforeend','<details><summary>'+(receipt?'View receipt':info.payment==='Pending'?'View or resume payment':'Continue to payment')+'</summary><form id="resume"><label>Confirm your registered mobile number<input name="phone" type="tel" pattern="[6-9][0-9]{9}" maxlength="10" required></label><button>'+(receipt?'View receipt':'Open payment')+' →</button></form></details>')
       $('#resume').onsubmit=e=>{
        e.preventDefault()
        credentials={player,phone:e.target.elements.phone.value}
@@ -425,7 +487,7 @@ if($('#lookup')){
 
 // Keep the public view in sync without discarding a registration or UTR.
 async function syncPage(){
- if(document.hidden||$('.refundBox details[open]')||signup.open||$('#viewer').open||$('#resume input')?.value||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
+ if(document.hidden||$('#screenshot')?.files?.length||signup.open||$('#viewer').open||$('#resume input')?.value||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
  try{
   const res=await fetch('/revision')
   if(res.ok&&String((await res.json()).version)!==document.body.dataset.version)location.reload()

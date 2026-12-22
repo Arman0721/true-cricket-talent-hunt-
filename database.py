@@ -61,7 +61,7 @@ def uid(conn):
  raise RuntimeError('Unable to reserve a registration ID')
 def request_tables(db):
  # Keep retry receipts and login limits across separate Vercel workers.
- if db.execute("select to_regclass('tcth_refunds') is not null and to_regclass('tcth_phonepe_orders') is not null and to_regclass('tcth_live_payments') is not null and to_regclass('tcth_submissions') is not null and to_regclass('tcth_login_limits') is not null as done").fetchone()['done']:
+ if db.execute("select to_regclass('tcth_payment_proofs') is not null and to_regclass('tcth_phonepe_orders') is not null and to_regclass('tcth_live_payments') is not null and to_regclass('tcth_submissions') is not null and to_regclass('tcth_login_limits') is not null as done").fetchone()['done']:
   return
  db.execute("""create table if not exists tcth_submissions(
    request_key text primary key, payload_hash text not null,
@@ -88,20 +88,14 @@ def request_tables(db):
   alter table tcth_live_payments enable row level security;
   alter table tcth_submissions enable row level security;
   alter table tcth_login_limits enable row level security;""")
- if not db.execute("select to_regclass('tcth_refunds') as ready").fetchone()['ready']:
+ if not db.execute("select to_regclass('tcth_payment_proofs') as ready").fetchone()['ready']:
   db.execute("""alter table tcth_live_payments drop constraint if exists tcth_live_payments_provider_check;
    alter table tcth_live_payments add constraint tcth_live_payments_provider_check
        check(provider in ('direct','youpi','bank'));
-   create table tcth_refunds(
-    id bigserial primary key, player text not null references registrations(player) on update cascade on delete cascade,
-    amount integer not null check(amount>0),reason text not null,source text not null,
-    state text not null default 'Requested' check(state in ('Requested','Approved','Declined','Returned')),
-    reference text unique,method text,created timestamptz not null default now(),
-    approved_at timestamptz,updated timestamptz not null default now(),
-    check((state='Returned')=(reference is not null)));
-   create index tcth_refund_player on tcth_refunds(player);
-   create unique index tcth_refund_active on tcth_refunds(player) where state in ('Requested','Approved');
-   alter table tcth_refunds enable row level security;""")
+   create table tcth_payment_proofs(
+    payment_id text primary key references tcth_live_payments(payment_id) on delete cascade,
+    image bytea not null, created timestamptz not null default now());
+   alter table tcth_payment_proofs enable row level security;""")
 
 def init(initial_settings):
  start()

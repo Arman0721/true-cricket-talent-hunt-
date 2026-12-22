@@ -115,7 +115,7 @@ def profile(db, player, config, result):
         ).fetchone())
     if order:
         conflict = order["state"] == "Mismatch" or order["amount"] != result["online"]
-        result.update(payment_id=order["id"], conflict=conflict,
+        result.update(payment_id=order["id"], expires_at=order["expire_at"].timestamp(), conflict=conflict,
                       can_start=result["can_start"] and order["valid"] and not conflict
                       and order["merchant"] == identity())
     return True
@@ -135,7 +135,7 @@ def start(db, row, config, amount):
                         where player=? and created>now()-interval '1 hour'""", (row["player"],)).fetchone()
     require(limit["n"] < 10, "Too many attempts. Please try again later.")
     pid = "TCTHPP" + secrets.token_hex(12).upper()
-    body = dict(merchantOrderId=pid, amount=amount * 100, expireAfter=1200,
+    body = dict(merchantOrderId=pid, amount=amount * 100, expireAfter=300,
                 paymentFlow=dict(type="PG_CHECKOUT", merchantUrls=dict(redirectUrl=ORIGIN + "/status/#payment")))
     reply = exchange(BASE + "/pay", body, token())
     url = urlsplit(reply.get("redirectUrl", ""))

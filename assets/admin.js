@@ -175,7 +175,7 @@ function overview(){
    const rows=all.filter(r=>citiesFor(r).includes(city))
    return [city,n,rows.filter(r=>r.payment==='Verified').length,rows.filter(r=>r.attendance[city]==='Present').length,rows.filter(r=>resultState(r)==='Published').length]
   })
-  const totals=[[active.length,'Registrations',1,1],[active.filter(r=>r.payment==='Under review').length,'To verify',2,2],[paid.length,'Approved',2,5],[currency(paid.reduce((a,r)=>a+r.received-r.refunded,0)),'Net collected',2,4]]
+  const totals=[[active.length,'Registrations',1,1],[active.filter(r=>r.payment==='Under review').length,'To verify',2,2],[paid.length,'Approved',2,5],[currency(paid.reduce((a,r)=>a+r.received,0)),'Collected',2,4]]
   const actions=[['Unpaid',active.filter(r=>r.payment==='Unpaid').length,1,'Unpaid'],['Declined',active.filter(r=>r.payment==='Rejected').length,1,'Rejected'],['Draft results',active.filter(r=>resultState(r)==='Draft').length,15,'Draft'],['No result',active.filter(r=>!r.trial_result).length,15,'No result']]
   $('#overviewBody').innerHTML='<div class="stats">'+totals.map(([v,label,i,symbol],idx)=>'<button class="stat" data-route="'+i+'" data-index="'+idx+'"><span>'+icon(symbol)+label+'</span><b>'+v+'</b></button>').join('')+'</div>'+
    resultsSummary(active,selectedCity)+
@@ -209,8 +209,8 @@ function overview(){
 }
 function players(){
  const rows=data.players.filter(r=>r.archived===(tab===8))
- const cols=['player','source','name','phone','email','state','trials','role','payment_plan','fee','ground_fee','token_fee','online','total','received','refunded','refund_pending','ground','ground_paid_at','ground_method','ground_ref','shirt','shirt_at','payment','provider','payment_id','payment_method','receipt','payee','utr','verified','status','created']
- work.innerHTML='<section><div class="toolbar">'+(tab===1?'<button id="manualAdd">+ Add player</button>':tab===2?'<a href="/gateway/admin/#refunds" class="btn">Refunds</a><a href="/gateway/admin/" class="btn">Payment ledger</a>':'')+'<button id="refresh">Refresh</button><button class="secondary" id="export">Export CSV</button></div><div class="cols"><input id="filter" placeholder="Search ID, UTR, name, phone, city…" aria-label="Search players"><select aria-label="Payment filter" id="filterPay">'+select(['All payments','Under review','Unpaid','Verified','Rejected'],tab===2&&rows.some(r=>r.payment==='Under review'&&(!selectedCity||citiesFor(r).includes(selectedCity)))?'Under review':'All payments')+'</select></div>'+commonFilters(rows)+'<div class="sectionTitle filterSummary"><p id="total"></p><button id="clearFilters">Reset filters</button></div><div class="scroll"></div></section>'
+ const cols=['player','source','name','phone','email','state','trials','role','payment_plan','fee','ground_fee','token_fee','online','total','received','ground','ground_paid_at','ground_method','ground_ref','shirt','shirt_at','payment','provider','payment_id','payment_method','receipt','payee','utr','verified','status','created']
+ work.innerHTML='<section><div class="toolbar">'+(tab===1?'<button id="manualAdd">+ Add player</button>':tab===2?'<a href="/gateway/admin/" class="btn">Payment ledger</a>':'')+'<button id="refresh">Refresh</button><button class="secondary" id="export">Export CSV</button></div><div class="cols"><input id="filter" placeholder="Search ID, UTR, name, phone, city…" aria-label="Search players"><select aria-label="Payment filter" id="filterPay">'+select(['All payments','Under review','Unpaid','Verified','Rejected'],tab===2&&rows.some(r=>r.payment==='Under review'&&(!selectedCity||citiesFor(r).includes(selectedCity)))?'Under review':'All payments')+'</select></div>'+commonFilters(rows)+'<div class="sectionTitle filterSummary"><p id="total"></p><button id="clearFilters">Reset filters</button></div><div class="scroll"></div></section>'
  if($('#manualAdd'))$('#manualAdd').onclick=addPlayer
  const filtered=()=>{
   const matches=rosterPredicate(),pay=$('#filterPay'),term=$('#filter').value.toLowerCase().trim()
@@ -218,7 +218,7 @@ function players(){
  }
  function table(){
  let list=filtered()
- $('#total').textContent=(selectedCity||'All cities')+' · '+list.length+(list.length===1?' registration · ':' registrations · ')+currency(list.filter(r=>r.payment==='Verified').reduce((sum,r)=>sum+r.received-r.refunded,0))+' net collected'
+ $('#total').textContent=(selectedCity||'All cities')+' · '+list.length+(list.length===1?' registration · ':' registrations · ')+currency(list.filter(r=>r.payment==='Verified').reduce((sum,r)=>sum+r.received,0))+' collected'
  const area=$('.scroll')
  if(tab===2&&$('#filterPay').value==='Under review')return paymentCards(list)
  const pending=tab===2?list.filter(r=>r.payment==='Under review'):[]
@@ -309,14 +309,16 @@ function bindGround(r,change){
   change('ground',{paid:paid.checked,issued:issued.checked,method:method.value,reference:reference.value})
  }
 }
+function proofLink(r){
+ return r.has_proof&&r.payment_id?'<a class="proofLink" target="_blank" rel="noopener" href="/api/payment-proof/'+encodeURIComponent(r.payment_id)+'">View payment screenshot ↗</a>':''
+}
 function paymentEditor(r){
  const ref=r.utr||r.receipt
- const info=groundEditor(r)+(r.payment==='Verified'&&r.received?'<p>Refunded '+currency(r.refunded)+' · In progress '+currency(r.refund_pending)+' · Net '+currency(r.received-r.refunded)+'</p><p><a href="/gateway/admin/#refunds">Manage refunds →</a></p>':'')+(r.token_fee?'<h3>Registration token · '+currency(r.token_fee)+'</h3>':'')+((ref||r.verified||r.payment_method)?'<div class="paymentInfo">'+
+ const info=groundEditor(r)+proofLink(r)+(r.token_fee?'<h3>Registration token · '+currency(r.token_fee)+'</h3>':'')+((ref||r.verified||r.payment_method)?'<div class="paymentInfo">'+
  (ref?'<strong>'+esc(r.payment_method==='Bank transfer'?'Bank reference':r.utr?'UPI reference':r.payment_method+' receipt')+' · '+esc(ref)+'</strong>':'')+
  (r.payment_id?'<div class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</div>':'')+
  (r.payee?'<div>Receiving account · '+esc(r.payee)+'</div>':'')+
  (r.verified?'<div>Approved '+esc(new Date(r.verified.replace(' ','T')+'Z').toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))+' IST</div>':'')+'</div>':'')
- if(r.refunded||r.refund_pending)return info+'<p>Original receipt protected by a refund record.</p>'
  if(r.payment_method==='PhonePe')return info+'<p>Automatically verified by PhonePe. This receipt is read-only.</p>'
  if(r.archived)return info
  if(r.payment==='Under review')return info+decisions(r)
@@ -451,7 +453,7 @@ function gateway(){
   vendor('direct','Direct UPI','Original UPI checkout · Verify the bank credit manually.')+
   '<p>Enabling a gateway switches new orders to it. In-progress PhonePe orders stay linked to PhonePe.</p>'+
   input('password','Admin password to change gateway','','password','required autocomplete="current-password"')+
-  '<div class="vendorLinks"><a href="/gateway/admin/">Review live payments →</a><a href="/gateway/admin/#refunds">Manage refunds →</a></div></form>'+
+  '<div class="vendorLinks"><a href="/gateway/admin/">Review live payments →</a></div></form>'+
   '<details class="phonepeSetup" '+(!pp.ready?'open':'')+'><summary>PhonePe PG · '+(!pp.production?'Production only':!pp.ready?'Setup required':data.connected?'Credentials checked':'Ready to connect')+'</summary>'+
   '<p>Use the live PhonePe Business dashboard. Only orders created through PhonePe PG can be verified automatically. Set up the settlement bank account with PhonePe.</p>'+
   (pp.missing.length?'<p>Missing Vercel Production variables</p><code>'+pp.missing.map(esc).join('<br>')+'</code>':'')+
@@ -514,7 +516,7 @@ function gateway(){
 }
 function paymentCards(list){
  const area=$('.scroll')
- area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>Payment reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving account<br><b>'+esc(r.payee)+'</b></p>'+(r.payment_id?'<p class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</p>':'')+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
+ area.innerHTML='<div class="paymentQueue">'+list.map(r=>'<article class="paymentItem"><div class="sectionTitle"><h2>'+esc(r.name)+'</h2>'+badge(r.payment)+'</div><small>'+r.player+' · '+esc(r.phone)+'</small><p>'+esc(r.role)+' · '+esc(r.trials)+'</p><div class="receipt"><span>'+(r.token_fee?'Partial · token':'Full payment')+'<b>'+currency(r.online)+'</b></span><span>Payment reference<b>'+esc(r.utr)+'</b></span></div><p>Receiving account<br><b>'+esc(r.payee)+'</b></p>'+(r.payment_id?'<p class="orderId">'+gatewayName[r.provider]+' · '+esc(r.payment_id)+'</p>':'')+proofLink(r)+decisions(r)+'</article>').join('')+'</div>'+(!list.length?'<p>No references awaiting review.</p>':'')
  area.querySelectorAll('[data-decision]').forEach(button=>button.onclick=async()=>{
  const item=list.find(r=>r.id===Number(button.dataset.id))
  const buttons=button.parentElement.querySelectorAll('button')

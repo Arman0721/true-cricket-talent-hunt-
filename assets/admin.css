@@ -404,3 +404,5 @@ div[role=status]{position:fixed;bottom:22px;right:20px;color:white;padding:18px;
 #transfers label:has([type=checkbox]){display:flex;align-items:center;gap:10px;margin-bottom:14px}
 #transfers input[type=checkbox]{width:auto;margin:0}
 #transfers button{margin:6px 0}
+
+.proofLink{display:inline-block;margin:10px 0;color:#755000;font-weight:800;text-decoration:underline;text-underline-offset:3px;font-size:14px}

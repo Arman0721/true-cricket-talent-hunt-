@@ -319,13 +319,68 @@ button.register:after{content:'→';font-family:Arial,sans-serif}
  #signup .plans input{width:13px;height:13px}
  #amount{font-size:11px}
 }
-.youpiReceipt{margin:18px 0;padding:15px 18px;border-left:4px solid var(--gold);border-radius:6px;background:#f5f4ee;color:#141414;overflow-wrap:anywhere}
-.youpiReceipt strong{display:block;font-size:14px}
-.methodChoice,.upiApps{display:flex;gap:6px;flex-wrap:wrap;margin-top:16px}
-.methodChoice button,.upiApps a{flex:1;padding:12px 8px;font-weight:800;white-space:nowrap;font-size:14px}
-.methodChoice button[aria-pressed=false],.upiApps a{border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink);text-align:center}
-#pay .copyPayment{display:block;background:white;border:1px solid #adaeae;margin:10px 0;color:#202020}
-.refundBox{border-top:1px solid var(--line);margin-top:24px;padding-top:18px}
-.refundBox summary{cursor:pointer;font-weight:800;margin:16px 0}
-.refundBox textarea{resize:vertical;min-height:92px}
-@media print{.refundBox details,.methodChoice,.upiApps{display:none}}
+.player-area:has(.checkout){padding:26px 16px 40px;background:#f1f1ee}
+.checkout{width:min(100%,610px);margin:auto;background:white;box-shadow:0 10px 34px #17170510;border-radius:20px;overflow:hidden;border:1px solid #1111}
+.bill,.payer,.timer,.payee button,.methodChoice,.uploadButton,.checkout .panelActions,.orderDetails>div,.bankDetails>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.bill{background:linear-gradient(113deg,#101010 55%,#28271e);color:white;flex-wrap:wrap;padding:18px 26px 12px;border-top:4px solid var(--gold)}
+.bill small{font-size:12px;text-transform:uppercase;letter-spacing:1.5px;font-weight:800;color:#fbd364}
+#player .bill h1{margin:3px 0;max-width:none;transform:none;font:800 36px/1.15 var(--body);letter-spacing:-1px}
+.timer{padding:6px 13px;background:#ffc21b19;color:#ffd45f;border:1px solid #ffc21b55;border-radius:24px;font-size:17px;font-variant-numeric:tabular-nums}
+.timer span{font-size:22px;line-height:1}
+.timer .ending{color:#ff947a}
+.payer{width:100%;font-size:14px;border-top:1px solid #ffffff28;padding-top:8px}
+.payer b{overflow-wrap:anywhere}
+.checkout button{height:auto;text-transform:none;letter-spacing:0;padding:10px 14px}
+.checkout #copy{color:#fafafa;background:none;flex:none;padding:4px 0;font-size:13px}
+.checkout #copy span{color:#ffd350;margin-left:6px}
+.checkoutBody{padding:0 26px 9px}
+.trialLine{font-size:13px;color:#5d5d57;font-weight:700;padding:11px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.methodChoice{margin:12px 0 0;background:#f2f2ed;border-radius:9px;padding:3px}
+.methodChoice button{flex:1;font-size:13px;min-height:40px}
+.methodChoice button[aria-pressed=false]{background:transparent}
+.payGrid{display:grid;grid-template-columns:185px 1fr;gap:24px;align-items:center;text-align:center;padding:16px 0}
+.scanBlock small,.checkout #proof small{display:block;color:#67675f;font-size:12px;margin-top:6px}
+.checkout .qr{width:174px;max-width:100%;border-radius:10px}
+.upiBlock{min-width:0}
+.upiApps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:12px}
+.upiApp{display:grid;justify-items:center;gap:6px;padding:4px 0;font-size:11px;font-weight:800;border-radius:10px}
+.upiApp:hover{background:#fffaea}
+.upiApp span{display:grid;place-items:center;width:44px;height:44px;font-size:15px;color:#257245;background:white;border:1px solid #ddd;border-radius:50%;box-shadow:0 2px 4px #0001;font-style:italic;font-weight:800}
+.app0 span{font:800 26px Arial;color:#286be0;border-color:#4285f4 #4285f4 #34a853 #fbbc05}
+.app1 span{font:800 25px var(--body);background:#5b259e;color:white;border:none}
+.app2 span{color:#063982;font:800 17px Arial;letter-spacing:-.7px;border-bottom:3px solid #00baf2}
+.payee{margin-top:12px;font-size:13px;color:#59584e;overflow-wrap:anywhere}
+.payee button{justify-content:center;background:none;padding:4px 0;width:100%;font-size:13px;overflow-wrap:anywhere}
+.payee button span{color:#855500}
+#proof{border-top:1px solid var(--line);padding:14px 0;position:relative}
+#proof input{margin:5px 0 10px}
+.checkout #proof button,.checkout #phonepePay,.checkout #print{width:100%;margin-top:12px;min-height:45px;font-size:15px}
+#screenshot{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;padding:0}
+.uploadButton{border:1px dashed #adaea5;padding:9px 12px;cursor:pointer;border-radius:8px;background:#f9f9f6;justify-content:center;font-size:13px}
+.uploadButton span:first-child{font-size:18px;font-weight:bold}
+#fileName{overflow-wrap:anywhere}
+#pay:has(#screenshot:focus-visible) .uploadButton{outline:2px solid #c89700}
+.uploadError,#expired b{color:#9b3217}
+.checkout p{font-size:14px;margin:10px 0 14px}
+#expired,.bankDetails{padding:14px 0}
+.orderDetails{border-block:1px solid var(--line);margin-top:6px;font-size:13px}
+.orderDetails summary{font-weight:750;cursor:pointer;padding:12px 0}
+.orderDetails>div,.bankDetails>div{padding-bottom:10px;font-size:13px}
+.orderDetails small,.bankDetails small{font-size:13px;color:#666}
+.checkout strong{overflow-wrap:anywhere}
+.checkout .panelActions{margin-top:3px}
+.checkout .panelActions button{padding:10px 0;background:transparent;color:#494941}
+@media(max-width:560px){
+ .player-area:has(.checkout){padding:12px 10px 20px}
+ .bill{padding:13px 17px 9px;gap:6px}
+ .checkoutBody{padding:0 16px 6px}
+ .payGrid{display:flex;flex-direction:column-reverse;gap:12px;padding:12px 0}
+ .upiBlock{width:100%}.upiApps{margin-top:5px}
+ .payee{margin-top:5px;font-size:12px}
+ .checkout .qr{width:148px}
+ .upiApp{font-size:10px}
+ .trialLine{font-size:12px;padding:9px 0}
+ .payer{font-size:13px}
+ .checkout #copy{font-size:12px}
+}
+@media print{.checkout .panelActions,.methodChoice,.upiApps,#proof{display:none}.bill,.bill small{background:white;color:black}}

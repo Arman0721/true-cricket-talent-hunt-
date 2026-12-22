@@ -1,5 +1,5 @@
-"""End-to-end manual transfers, refund recording and gateway recovery, offline."""
-import os
+"""End-to-end manual transfers, screenshot privacy, expiry and gateway recovery, offline."""
+import os,base64,io
 from smoke_test import run
 
 
@@ -76,62 +76,86 @@ def exercise(base,password):
         player.click("#resume button")
         player.wait_for_selector("#selectBank")
         assert player.locator("a[href^='intent:']").count()==3
+        fits(player)
+        if os.getenv("CHECKOUT_SHOTS"):
+            player.locator(".checkout").screenshot(path="/tmp/tcth-mobile.png")
+            player.set_viewport_size({"width":1280,"height":920})
+            player.locator(".checkout").screenshot(path="/tmp/tcth-desktop.png")
+            player.set_viewport_size({"width":360,"height":844})
+        assert not admin.locator("#showRefunds").count()
+        post("/refund",credentials,410)
+        post("/api/refund",{},410,True)
+        order=post("/profile",credentials)
+        assert 0 < order["expires_at"]-order["server_time"] <=300
+        old=order["payment_id"]
+        post("/renew",dict(credentials,payment_id=old),400)
+        with database.connect() as db:
+            db.execute("update tcth_live_payments set created=now()-interval '301 seconds' where payment_id=%s",(old,))
+        player.reload()
+        player.wait_for_selector("#renew")
+        assert not player.locator("#paymentQR").count() and player.inner_text("#countdown")=="00:00"
+        assert player.is_visible("#proof")
+        player.click("#renew")
+        player.wait_for_selector("#paymentQR")
+        new=post("/profile",credentials)
+        assert new["payment_id"]!=old
+        assert new["expires_at"]==post("/profile",credentials)["expires_at"]
+        print("Timer, reload, expiry, renewal and feature removal passed")
+        from PIL import Image
+        proof=io.BytesIO()
+        Image.new("RGB",(400,720),"white").save(proof,"PNG")
+        file=dict(name="sample.png",mimeType="image/png",buffer=proof.getvalue())
         player.click("#selectBank")
         player.get_by_text("000123456789",exact=True).wait_for()
         fits(player)
         assert not player.locator(".qr").count()
+        player.set_input_files("#screenshot",file)
         player.fill("#proof input","IMPS00001234")
         player.click("#proof button")
         player.get_by_text("Payment under review").wait_for()
         admin.goto(base+"/gateway/admin/")
+        player.get_by_text("Screenshot attached",exact=False).wait_for()
         admin.select_option("#method","bank")
+        link=admin.locator(".proofLink").first
+        link.wait_for()
+        url=base+link.get_attribute("href")
+        assert player.request.get(url).status==401
+        result=admin.request.get(url)
+        assert result.status==200 and result.headers["cache-control"]=="no-store"
+        assert Image.open(io.BytesIO(result.body())).format=="WEBP"
+        assert "has_proof" not in post("/payment-status",r)
+        assert dashboard()["players"][0]["has_proof"]
+        assert "refunds" not in ledger()
+        fits(admin)
         admin.get_by_role("button",name="Approve",exact=True).click()
         admin.get_by_text("Approved",exact=True).last.wait_for()
         player.wait_for_selector("#print")
         assert post("/payment-status",r)["received"]==199
-        player.click(".refundBox summary")
-        player.fill("#refundRequest [name=amount]","100")
-        player.fill("#refundRequest [name=reason]","Schedule change")
-        player.click("#refundRequest button")
-        player.get_by_text("Refund #1 · Requested").wait_for()
-        post("/refund",dict(credentials,amount=10,reason="Duplicate"),400)
-        post("/api/refund",dict(action="Approved",id=1,state="Requested"),401)
-        admin.reload()
-        admin.click("#showRefunds")
-        admin.click("#refundRows button:text-is('Approve')")
-        admin.click("#refundForm [type=submit]")
-        admin.get_by_text("Record return",exact=True).wait_for()
-        assert post("/payment-status",r)["refunded"]==0
-        post("/api/refund",dict(action="Returned",id=1,state="Approved",password=password,
-             method="Bank transfer",reference="IMPS00001234"),400,True)
-        admin.get_by_text("Record return",exact=True).click()
-        admin.fill("#refundForm [name=reference]","123456789123")
-        admin.fill("#refundForm [name=password]",password)
-        admin.click("#refundForm [type=submit]")
-        player.get_by_text("Refund #1 · Returned").wait_for()
-        assert post("/payment-status",r)["refunded"]==100
-        assert ledger()["totals"]==dict(collected=199,returned=100)
-        fits(admin)
-        post("/refund",dict(credentials,amount=100,reason="Too much"),400)
-        post("/api/refund",dict(action="request",player=r["player"],amount=99,reason="Remaining"),staff=True)
-        post("/api/refund",dict(action="Approved",id=2,state="Requested"),staff=True)
-        post("/api/refund",dict(action="Returned",id=2,state="Approved",method="UPI",reference="123456789123",
-             password=password),409,True)
-        post("/api/refund",dict(action="Declined",id=2,state="Approved"),staff=True)
-        assert post("/payment-status",r)["refund_state"]=="Declined"
         entry=dashboard()["players"][0]
         post("/api/ground",dict(id=entry["id"],revision=entry["revision"],paid=True,issued=True,
              method="Card",reference="CARD-01"),staff=True)
-        assert ledger()["totals"]==dict(collected=1198,returned=100)
+        assert ledger()["totals"]==dict(collected=1198)
         assert any(row["provider"]=="ground" for row in ledger()["rows"])
-        post("/api/refund",dict(action="request",player=r["player"],amount=1098,reason="Return balance"),staff=True)
-        post("/api/refund",dict(action="Approved",id=3,state="Requested"),staff=True)
-        post("/api/refund",dict(action="Returned",id=3,state="Approved",method="Bank transfer",
-             reference="NEFT00000002",password=password),staff=True)
-        assert post("/payment-status",r)["refunded"]==1198
-        post("/refund",dict(credentials,amount=1,reason="Too much"),400)
-        assert not errors, errors
-        print("Mobile bank payment, token approval, refund requests, completion, duplicate and over-refund guards, ground payment passed")
+        another=post("/register",dict(name="Late sample",role="Bowler",fee=999,payment_plan="full",
+                state="Rajasthan",trials=["Jaipur"],email="",phone="9000000001"))
+        late=dict(another,phone="9000000001")
+        active=post("/profile",late)
+        pid=active["payment_id"]
+        with database.connect() as db:
+            db.execute("update tcth_live_payments set created=now()-interval '301 seconds' where payment_id=%s",(pid,))
+        assert "uri" not in post("/profile",late)
+        post("/payment",dict(late,payment_id=pid,utr="123456789012",screenshot="data:,abcd"),400)
+        assert post("/payment-status",another)["payment"]=="Unpaid"
+        post("/payment",dict(late,payment_id=pid,utr="123456789012"))
+        screenshot="data:image/png;base64,"+base64.b64encode(file["buffer"]).decode()
+        post("/proof",dict(credentials,payment_id=pid,screenshot=screenshot),400)
+        assert post("/proof",dict(late,payment_id=pid,screenshot=screenshot))["has_proof"]
+        post("/proof",dict(late,payment_id=pid,screenshot=screenshot),400)
+        assert post("/payment-status",another)["payment"]=="Under review"
+        admin.goto(base+"/admin/#payments")
+        admin.wait_for_selector(".paymentItem .proofLink")
+        assert not errors,errors
+        print("Mobile bank transfer, ground fee, admin-only screenshot, invalid images, ownership, late UTR and attachment passed")
         browser.close()
 
 

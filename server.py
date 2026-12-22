@@ -14,7 +14,7 @@ def digest(p,s):
  return hashlib.pbkdf2_hmac('sha256',p.encode(),bytes.fromhex(s),600000).hex()
 from database import DB,init,uid
 from payments import TOKEN,account,merchant,manage,record_payment,audit,player_request,profile,quick_status
-import cms,results,live_payments,phonepe,refunds
+import cms,results,live_payments,phonepe
 def initial_settings():
  password=os.environ.get('TCTH_ADMIN_PASSWORD','')
  if not password and not database.dsn and os.isatty(0):
@@ -167,6 +167,7 @@ class Site(SimpleHTTPRequestHandler):
    path=urlsplit(self.path).path
    if path==phonepe.WEBHOOK and (not post or not phonepe.authorized(self.headers)):
     return self.reply(dict(error='Unauthorized'),401)
+   if path in ('/refund','/api/refund'):return self.reply(dict(error='Feature retired.'),410)
    if path=='/api/gateway':return self.reply(dict(error='Test checkout retired.'),410)
    if not post and path.rstrip('/')=='/gateway':
     self.send_response(302)
@@ -186,7 +187,7 @@ class Site(SimpleHTTPRequestHandler):
    if post:
     check(self.headers.get_content_type()=='application/json' and self.headers.get('Sec-Fetch-Site')!='cross-site')
     size=int(self.headers.get('Content-Length',0))
-    limit=4400000 if path in ('/api/config','/api/merchant','/api/image','/api/result-file','/api/results','/api/attendance') else 500000
+    limit=4400000 if path in ('/payment','/proof','/api/config','/api/merchant','/api/image','/api/result-file','/api/results','/api/attendance') else 500000
     if size>limit:return self.reply(dict(error='Request too large. Save fewer images or rows at once.'),413)
     check(size>0)
     d=json.loads(self.rfile.read(size))
@@ -203,11 +204,17 @@ class Site(SimpleHTTPRequestHandler):
     with closing(DB()) as db,db:
      config=json.loads(db.execute('select config from settings').fetchone()['config'])
      return player_request(self,db,path,d,config)
-   if path in ('/api/live-payments','/api/phonepe/check'):
+   proof=re.fullmatch(r'/api/payment-proof/(TCTHP[A-F0-9]{20})',path)
+   if proof or path in ('/api/live-payments','/api/phonepe/check'):
     jar=SimpleCookie(self.headers.get('Cookie',''))
     token=jar['tcth'].value if 'tcth' in jar else ''
     with closing(DB()) as db,db:
      if not authenticated(db,token):return self.reply(dict(error='Please sign in.'),401)
+     if proof:
+      check(not post)
+      row=db.execute('select image from tcth_payment_proofs where payment_id=?',(proof[1],)).fetchone()
+      if not row:return self.reply(dict(error='No payment screenshot.'),404)
+      return self.reply(row['image'],kind='image/webp')
      if path=='/api/phonepe/check':
       check(post)
       state=phonepe.reconcile(db,d['id'])
@@ -220,7 +227,7 @@ class Site(SimpleHTTPRequestHandler):
    with (lock if post else nullcontext()),closing(DB()) as db,db:
     # Guard read-modify-write operations across separate function instances.
     # Serialize submissions with manual receipts, decisions and config edits.
-    write=post and (path in ('/register','/payment','/refund') or (path.startswith('/api/') and path!='/api/result-file'))
+    write=post and (path in ('/register','/payment','/proof','/renew') or (path.startswith('/api/') and path!='/api/result-file'))
     row=db.execute('select * from settings'+(' for update' if write else '')).fetchone()
     c=json.loads(row['config'])
     c.setdefault('merchant',merchant.copy())
@@ -228,7 +235,7 @@ class Site(SimpleHTTPRequestHandler):
     if not post:
      if not path.startswith('/api/'):return self.public_page(path,c,db)
     if post and path in ('/payment-status','/trial-result'):return quick_status(self,db,d,path=='/trial-result')
-    if post and path in ('/profile','/payment','/refund'):return player_request(self,db,path,d,c)
+    if post and path in ('/profile','/payment','/proof','/renew'):return player_request(self,db,path,d,c)
     jar=SimpleCookie(self.headers.get('Cookie',''))
     token=jar['tcth'].value if 'tcth' in jar else ''
     if post and path in ('/register','/api/add-player'):
@@ -303,10 +310,6 @@ class Site(SimpleHTTPRequestHandler):
      db.execute('delete from tcth_admin_sessions')
     elif path in ('/api/player','/api/verify','/api/archive','/api/edit','/api/manual-payment','/api/ground'):
      manage(db,path,d,c,check)
-    elif path=='/api/refund':
-     if d['action']=='Returned':
-      cms.require(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']),'Incorrect admin password.')
-     refunds.manage(db,d)
     elif path=='/api/delete':
      check(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']))
      cms.require(not db.execute('select 1 from tcth_phonepe_orders where player=?',(d['player'],)).fetchone(),'Keep registrations with PhonePe orders archived for reconciliation.')

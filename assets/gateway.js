@@ -18,8 +18,7 @@ function reset(){
  data=null
 
  $('rows').replaceChildren();$('revision').textContent='';$('metrics').replaceChildren()
- $('refundDialog').close();$('refundFields').replaceChildren();$('refundRows').replaceChildren()
- $('health').textContent=$('summary').textContent=$('refundInfo').textContent=''
+ $('health').textContent=$('summary').textContent=''
  $('login').reset()
  show('access')
 }
@@ -79,15 +78,12 @@ function render(){
  $('revision').textContent=auto?(data.connected?'Merchant '+data.phonepe.merchant+' · Server confirmation required':'Connection unavailable · Check settings'):'Receiving UPI ID · '+(data.upi||'No account configured')
  if(data.bank)$('revision').textContent+=' · IMPS / NEFT enabled'
  const totals=data.totals
- const requests=data.refunds.filter(r=>['Requested','Approved'].includes(r.state)).length
- $('showRefunds').textContent='Refunds'+(requests?' ('+requests+')':'')
- const needs=data.rows.filter(r=>['Under review','Mismatch'].includes(r.state)).length
- $('metrics').replaceChildren(...[['Collected',money(totals.collected)],['Refunded',money(totals.returned)],
-   ['Net collected',money(totals.collected-totals.returned)],['Needs attention',needs+requests]].map(([name,value])=>{
+ const count=state=>data.rows.filter(r=>r.state===state).length
+ $('metrics').replaceChildren(...[['Collected',money(totals.collected)],['To review',count('Under review')],
+   ['Approved',count('Approved')],['Active / pending',count('Active')+count('Pending')]].map(([name,value])=>{
    const item=element('div',name,'metric')
    item.append(element('b',value));return item
  }))
- renderRefunds()
  const rows=filteredPayments()
  $('summary').textContent=rows.length+' payment records · '+money(rows.reduce((n,r)=>n+(r.state==='Approved'?r.amount:0),0))+' approved in this view'
  $('rows').replaceChildren(...rows.map(row=>{
@@ -99,7 +95,7 @@ function render(){
   details.append(element('small','Created '+time(row.created)))
   const receipt=cell(money(row.amount)+(row.plan==='partial'?' token':''),row.reference?(auto?'Txn ':'Ref ')+row.reference:row.state==='Approved'?'Recorded by staff':'Awaiting payment')
   receipt.append(element('small',row.upi))
-  if(!['Active','Pending'].includes(row.state))receipt.append(element('small',row.state+' · '+time(row.updated)))
+  if(!['Active','Pending','Expired'].includes(row.state))receipt.append(element('small',row.state+' · '+time(row.updated)))
   entry.append(player,details,receipt,badge)
   if(auto&&row.state==='Pending'){
    const btn=element('button','Check status','plain')
@@ -109,10 +105,12 @@ function render(){
    })
    entry.append(btn)
   }
-  if(row.state==='Approved'){
-   const btn=element('button','Refund','plain')
-   btn.onclick=()=>openRefund('request',null,row.player)
-   entry.append(btn)
+  if(row.has_proof){
+   const link=element('a','View screenshot ↗','proofLink')
+   link.href='/api/payment-proof/'+encodeURIComponent(row.id)
+   link.target='_blank'
+   link.rel='noopener'
+   receipt.append(link)
   }
   if(row.state==='Mismatch')entry.append(element('small','Credit received. Check the registration and contact the player before collecting more.'))
   if(row.state==='Under review'){
@@ -137,81 +135,6 @@ function filteredPayments(){
  return data.rows.filter(r=>(!method||r.provider===method)&&(!filter||filter===r.state)&&
    [r.id,r.role,r.reference,r.name,r.player,r.upi,r.provider,labels[r.provider]].join(' ').toLowerCase().includes(term))
 }
-function filteredRefunds(){
- const term=$('refundSearch').value.trim().toLowerCase(),state=$('refundState').value
- return data.refunds.filter(r=>(!state||state===r.state)&&[r.player,r.name,'#'+r.id,r.reference,r.trials].join(' ').toLowerCase().includes(term))
-}
-function renderRefunds(){
- const rows=filteredRefunds()
- $('refundRows').replaceChildren(...rows.map(r=>{
-  const item=element('article','','entry')
-  const badge=element('span',r.state,'pill')
-  badge.dataset.state=r.state
-  const info=cell('#'+r.id+' · '+money(r.amount),r.reason)
-  if(r.reference)info.append(element('small',r.method+' · '+r.reference))
-  const details=cell(r.source+' request',time(r.created))
-  if(r.state!=='Requested')details.append(element('small',r.state+' · '+time(r.updated)))
-  const buttons=element('div','','actions')
-  const actions=r.state==='Requested'?[['Approve','Approved'],['Decline','Declined']]:
-    r.state==='Approved'?[['Record return','Returned'],['Cancel','Declined']]:[]
-  for(const [title,action] of actions){
-   const btn=element('button',title,action==='Declined'?'plain':'')
-   btn.onclick=()=>openRefund(action,r)
-   buttons.append(btn)
-  }
-  item.append(cell(r.name,r.player+' · '+r.trials),info,details,badge,buttons)
-  return item
- }))
- if(!rows.length)$('refundRows').append(element('p','No matching refund requests.'))
-}
-function switchView(refund){
- $('refunds').hidden=!refund;$('payments').hidden=refund
- $('showRefunds').setAttribute('aria-pressed',refund)
- $('showPayments').setAttribute('aria-pressed',!refund)
- history.replaceState(null,'',refund?'#refunds':'#payments')
-}
-function openRefund(action,row,player){
- const form=$('refundForm'),fields=$('refundFields')
- $('refundError').textContent=''
- $('refundTitle').textContent=({request:'New refund',Approved:'Approve refund',Declined:'Decline refund',Returned:'Record returned funds'})[action]
- $('refundInfo').textContent=(row?row.player+' · '+row.name+' · '+money(row.amount)+'. ':'')+
-   (action==='Returned'?'Only record a completed refund. No money is sent here.':
-    action==='Declined'?'Confirm that no funds were returned.':'This request does not send money. The limit includes confirmed registration and ground payments.')
- fields.replaceChildren()
- if(action==='request'){
-  fields.innerHTML='<label>Registration ID<input name="player" required maxlength="22"></label><label>Refund amount (₹)<input name="amount" type="number" required min="1" step="1"></label><label>Reason<textarea name="reason" maxlength="350" required></textarea></label>'
-  form.elements.player.value=player||''
- }else if(action==='Returned'){
-  fields.innerHTML='<label>Returned through<select name="method"><option>UPI</option><option>Bank transfer</option><option>PhonePe</option><option>Cash</option><option>Card</option></select></label><label>Outgoing reference or receipt<input name="reference" required minlength="4" maxlength="80"></label><label>Confirm admin password<input type="password" autocomplete="current-password" name="password" required></label>'
- }
- const button=form.querySelector('[type=submit]')
- button.textContent=$('refundTitle').textContent
- form.onsubmit=e=>{
-  e.preventDefault()
-  actionSubmit()
- }
- function actionSubmit(){
-  const obj=Object.fromEntries(new FormData(form))
-  if(action==='request')obj.amount=Number(obj.amount)
-  else Object.assign(obj,{id:row.id,state:row.state})
-  perform(button,async()=>{
-   try{
-    if(!await request({...obj,action},'refund'))return
-    $('refundDialog').close()
-    switchView(true)
-    await load()
-   }catch(err){if($('refundDialog').open)$('refundError').textContent=err.message;else message(err.message)}
-  })
- }
- $('refundDialog').showModal()
-}
-$('refundDialog').onclose=()=>{$('refundFields').replaceChildren();$('refundForm').onsubmit=null}
-$('newRefund').onclick=()=>openRefund('request')
-$('closeRefund').onclick=()=>$('refundDialog').close()
-$('showPayments').onclick=()=>switchView(false)
-$('showRefunds').onclick=()=>switchView(true)
-$('refundSearch').oninput=$('refundState').onchange=renderRefunds
-switchView(location.hash==='#refunds')
 function exportRows(name,keys,rows){
  const content=[keys,...rows.map(row=>keys.map(k=>row[k]))]
  const csv=content.map(row=>row.map(v=>'"'+String(v??'').replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
@@ -220,11 +143,10 @@ function exportRows(name,keys,rows){
  a.download='TCTH-'+name+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 $('exportPayments').onclick=()=>exportRows('payments',['id','player','name','provider','amount','plan','state','reference','upi','created','updated'],filteredPayments())
-$('exportRefunds').onclick=()=>exportRows('refunds',['id','player','name','amount','state','source','reason','method','reference','created','approved_at','updated'],filteredRefunds())
 $('method').onchange=$('filter').onchange=render;$('search').oninput=render
 $('refresh').onclick=e=>perform(e.currentTarget,load)
 function sync(){
- if(!data||busy||refreshing||document.hidden||$('refundDialog').open)return
+ if(!data||busy||refreshing||document.hidden)return
  refreshing=true
  load().catch(()=>{$('syncTime').textContent='Offline · showing previous data. Refresh to retry.'}).finally(()=>{refreshing=false})
 }

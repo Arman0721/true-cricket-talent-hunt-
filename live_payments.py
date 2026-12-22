@@ -2,7 +2,9 @@
 
 import json
 import re
-import refunds
+import io
+import time
+import cms
 import secrets
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
@@ -72,7 +74,21 @@ def bank_label(bank):
     return bank["bank"]+" · ••••"+bank["number"][-4:]+" · "+bank["ifsc"]
 
 
-def open_order(db, row, config, bank=None):
+WINDOW = 300
+
+
+def save_proof(db, payment_id, encoded):
+    # Private receipts must never go through the publicly served CMS media store.
+    image = cms.upload(encoded)
+    image.thumbnail((1600,1600))
+    output = io.BytesIO()
+    image.save(output,format="WEBP",quality=88)
+    require(db.execute('''insert into tcth_payment_proofs(payment_id,image) values(?,?)
+                          on conflict do nothing returning payment_id''',
+                       (payment_id,output.getvalue())).fetchone(), "A screenshot is already attached.")
+
+
+def open_order(db, row, config, bank=None, renew=None):
     m = config["merchant"]
     provider = config.get("provider", "direct")
     require(provider in ("direct","youpi"), "Reopen Payment Status.")
@@ -86,7 +102,11 @@ def open_order(db, row, config, bank=None):
         and amount=? and state='Open'""",
         (row["player"], provider, m["upi"], amount),
     ).fetchone()
-    if old and old["payee"] == m["name"]:
+    if renew:
+        require(not bank and old and old["payment_id"] == renew and old["payee"] == m["name"]
+                and old["created"].timestamp() + WINDOW <= time.time(),
+                "Refresh the checkout and check your payment status.")
+    if not renew and old and old["payee"] == m["name"]:
         return old
     if old:
         db.execute(
@@ -106,6 +126,7 @@ def open_order(db, row, config, bank=None):
             "am": f"{amount}.00",
             "cu": "INR",
             "tn": "Cricket trial " + str(row["id"]),
+            "tr": pid,
         }
         uri = "upi://pay?" + urlencode(params, quote_via=quote)
     return db.execute(
@@ -169,29 +190,29 @@ def decision(db, row, state):
 
 def dashboard_rows(db):
     # Only the latest matching receipt is public to authenticated staff; no runtime snapshots.
-    return db.execute("""select r.*,r.xmin::text as revision, coalesce(f.refunded,0) as refunded,
-      coalesce(f.outstanding,0) as refund_pending, coalesce(a.id,p.payment_id) as payment_id,
+    return db.execute("""select r.*,r.xmin::text as revision, exists(select 1 from tcth_payment_proofs x where x.payment_id=p.payment_id) as has_proof,
+      coalesce(a.id,p.payment_id) as payment_id,
       case when a.id is not null then 'phonepe' else p.provider end as provider
       from registrations r left join lateral (
        select payment_id,provider from tcth_live_payments
        where player=r.player and utr=r.utr and state=r.payment order by updated desc limit 1
       ) p on true left join tcth_phonepe_orders a on a.player=r.player and a.transaction_id=r.receipt
         and r.payment_method='PhonePe'
-      left join (select player,sum(amount) filter(where state='Returned') as refunded,
-              sum(amount) filter(where state in ('Requested','Approved')) as outstanding
-              from tcth_refunds group by player) f on f.player=r.player order by r.id desc""")
+order by r.id desc""")
 
 
 def staff_view(db, config):
     """Only current, actionable transactions and original receipts, without personal contact fields."""
     rows = list(
         db.execute(
-            """select * from (select p.payment_id as id,p.provider,p.amount,p.utr as reference,
+            """select ledger.*,exists(select 1 from tcth_payment_proofs x where x.payment_id=ledger.id) as has_proof
+        from (select p.payment_id as id,p.provider,p.amount,p.utr as reference,
           p.upi,p.created,p.updated,r.id as reg_id,r.player,r.name,r.role,r.payment_plan as plan,
           r.xmin::text as revision,
           case p.state when 'Verified' then case when r.utr=p.utr and r.payment='Verified' then 'Approved'
               else 'Adjusted' end when 'Rejected' then 'Declined'
-              when 'Open' then 'Active' else p.state end as state
+              when 'Open' then case when p.provider<>'bank' and p.created+interval '5 minutes'<=now()
+                   then 'Expired' else 'Active' end else p.state end as state
         from tcth_live_payments p join registrations r on r.player=p.player
         where not r.archived and p.state<>'Superseded'
           and (p.state<>'Open' or (r.payment in ('Unpaid','Rejected') and r.status<>'Cancelled'
@@ -219,11 +240,10 @@ def staff_view(db, config):
         )
     )
     totals=db.execute("""select coalesce(sum(coalesce(nullif(token_fee,0),fee)
-          +case when ground_paid_at is null then 0 else fee end),0) as collected,
-          (select coalesce(sum(amount),0) from tcth_refunds where state='Returned') as returned
+          +case when ground_paid_at is null then 0 else fee end),0) as collected
           from registrations where payment='Verified'""").fetchone()
     return {
-        "rows": rows, "refunds":refunds.staff(db),"totals":totals,"bank":bank_enabled(config),
+        "rows": rows, "totals":totals,"bank":bank_enabled(config),
         "enabled": config["merchant"]["enabled"],
         "provider": config.get("provider", "direct"),
         "upi": config["merchant"].get("upi", ""),

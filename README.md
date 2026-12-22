@@ -143,12 +143,14 @@ The backend computes the amount in paise from the saved registration. A webhook 
 
 Run `python live_payment_test.py` and `python gateway_test.py` with the browser test prerequisites. These checks use disposable data and simulated PhonePe responses without sending money.
 
-## Bank transfers, collections and refunds
+## Bank transfers and collections
 
 Use **UPI settings → Bank transfer** to save a receiving account, confirm its number and IFSC and opt in. Transfers appear alongside Direct UPI or YouPI when checkout is enabled. The site validates the format only. Verify the beneficiary separately before enabling. The account is shown to registered players who select bank transfer. Match every IMPS or NEFT reference with the actual credit before approval. For offline collections, select the player’s payment tab to record cash, card terminal, bank transfer or UPI receipts. Never enter card numbers, OTPs or PINs.
 
-The gateway shows net receipts across registrations, including archived receipts. The ledger and CSV filters apply to the latest 500 records with pending reviews prioritised. A manual payment correction can leave an earlier receipt marked Adjusted. Staff and ground receipts are listed separately.
+The gateway shows confirmed receipts across registrations, including archived receipts. The ledger and CSV filters apply to the latest 500 records with pending reviews prioritised. A manual payment correction can leave an earlier receipt marked Adjusted. Staff and ground receipts are listed separately.
 
-Players use Payment Status → Receipt & refunds to request full or partial refunds. Staff can create or review requests in Payments → Refunds. Each registration can have one outstanding request up to its confirmed receipts less completed refunds. Review the original payment against the receiving statement. After approval, return funds to the original payer through the provider or bank. For cash, retain a numbered receipt. Record the return using its unique outgoing reference and confirm the admin password. The site does not send funds. Review of a registration or cancellation is separate from a refund. Protect the original payment and refund records for reconciliation.
+Manual UPI checkouts display a five-minute timer based on the saved order. Expiry hides payment actions until the player requests another QR. It cannot revoke a UPI address or an intent copied into a third-party app. Already-paid players can still submit their reference. New PhonePe PG orders request a five-minute provider expiry.
 
-Run `python collections_test.py` with the browser prerequisites to test the recovery screen, bank transfer, ground fee and refund workflow against a disposable database.
+Players may attach a payment screenshot when submitting their reference or during manual review. Screenshots are resized, re-encoded and kept in private storage. Only authenticated administrators can read them. Compare the exact amount, recipient and reference with the actual bank credit. A screenshot alone cannot confirm a payment.
+
+Run `python collections_test.py` with the browser prerequisites to check checkout expiry, bank transfers, screenshot handling and ground fees using disposable records.

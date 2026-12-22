@@ -1,6 +1,6 @@
 from cms import require
 import segno,io,base64,re,time,secrets
-import live_payments,phonepe,refunds
+import live_payments,phonepe
 from handbook import TOKEN
 
 def account(r):
@@ -42,11 +42,15 @@ def ground_update(db,r,d):
 merchant={'upi':'','name':'True Cricket Talent Hunt','enabled':False}
 def audit(db,action,player='',details=''):
  db.execute('insert into history(action,player,details) values(?,?,?)',(action,player,details))
-def profile(r,c,db,method=None):
+def profile(r,c,db,method=None,renew=None):
  result={k:r[k] for k in ('name','player','trials','role','status','fee','payment')}
  result.update(account(r))
  result['schedule']=[dict(city=k,date=v['date'],venue=v['venue']) for k,v in c['trials'].items() if k in r['trials'].split(', ')]
- if r['payment']=='Verified':result.update(refunds.summary(db,r['player']))
+ if r['payment']=='Under review':
+  pending=db.execute('''select payment_id,exists(select 1 from tcth_payment_proofs x
+   where x.payment_id=p.payment_id) as has_proof from tcth_live_payments p
+   where player=? and state='Under review' and utr=?''',(r['player'],r['utr'])).fetchone()
+  if pending:result.update(pending)
  if r['verified']:result['verified']=r['verified'].isoformat()+'Z'
  if r['payment'] in ('Unpaid','Rejected') and not r['archived'] and r['status']!='Cancelled':
   if phonepe.profile(db,r['player'],c,result):return result
@@ -63,8 +67,10 @@ def profile(r,c,db,method=None):
    order=live_payments.open_order(db,r,c,bank)
    result.update(bank=bank,payment_id=order['payment_id'],provider='bank',upi=order['upi'])
    return result
-  order=live_payments.open_order(db,r,c)
-  result.update(payment_id=order['payment_id'],provider=order['provider'])
+  order=live_payments.open_order(db,r,c,renew=renew)
+  expiry=order['created'].timestamp()+live_payments.WINDOW
+  result.update(payment_id=order['payment_id'],provider=order['provider'],expires_at=expiry,upi=m['upi'],payee=m['name'])
+  if time.time()>=expiry:return result
   uri=order['uri']
   output=io.BytesIO()
   segno.make_qr(uri,error='m').save(output,kind='png',scale=6)
@@ -113,8 +119,7 @@ def quick_status(site,db,d,trial=False):
   last=db.execute('select state from tcth_phonepe_orders where player=? order by created desc limit 1',(code,)).fetchone()
   if last and last['state'] in ('Pending','Mismatch'):payment='Pending' if last['state']=='Pending' else 'Check required'
   elif last and last['state']=='Failed' and row['payment']=='Unpaid':payment='Failed'
- refund=refunds.summary(db,code) if paid else {}
- return site.reply(dict(refunded=refund.get('refunded',0),refund_state=(refund['refunds'][0]['state'] if refund.get('refunds') else None),name=row['name'],trials=row['trials'],payment=payment,registration=result,verified=row['verified'].isoformat()+'Z' if paid and row['verified'] else None,**account(row)))
+ return site.reply(dict(name=row['name'],trials=row['trials'],payment=payment,registration=result,verified=row['verified'].isoformat()+'Z' if paid and row['verified'] else None,**account(row)))
 def player_request(site,db,path,d,c):
  key=(site.client_address[0],str(d.get('player',''))[:25])
  now=time.time()
@@ -127,10 +132,16 @@ def player_request(site,db,path,d,c):
  if not r or r['archived']:
   attempts[key]=failures+[now]
   return site.reply(dict(error='Player ID or mobile number not recognised.'),403)
- if path=='/refund':
-  refunds.create(db,r,d,'Player')
-  db.commit()
-  return site.reply(dict(ok=True))
+ if path=='/proof':
+  require(r['payment']=='Under review','Refresh Payment Status before uploading.')
+  pending=db.execute('''select payment_id from tcth_live_payments where player=? and
+    payment_id=? and state='Under review' and utr=? for update''',(r['player'],d['payment_id'],r['utr'])).fetchone()
+  require(pending,'Check the payment ID before uploading.')
+  live_payments.save_proof(db,pending['payment_id'],d['screenshot'])
+  audit(db,'Payment screenshot attached',r['player'],pending['payment_id'])
+ if path=='/renew':
+  require(d.get('payment_id') and d.get('method')!='bank' and c['merchant']['enabled'] and
+    r['payment'] in ('Unpaid','Rejected') and r['status']!='Cancelled','Refresh Payment Status.')
  if path=='/phonepe/start':
   result=phonepe.start(db,r,c,d['amount'])
   db.commit()
@@ -157,9 +168,11 @@ def player_request(site,db,path,d,c):
   if db.execute("select 1 from registrations where (utr=? and payment in ('Verified','Under review')) or (ground_method='UPI' and ground_ref=?)",(utr,utr)).fetchone():
    return site.reply(dict(error='Reference already submitted. Check your bank statement and contact the organiser.'),409)
   attempt=live_payments.claim(db,r,c,d,utr)
+  if d.get('screenshot'):live_payments.save_proof(db,attempt['payment_id'],d['screenshot'])
   r=db.execute("update registrations set payment='Under review',payment_method=?,receipt='',utr=?,payee=?,note='' where id=? returning *",('Bank transfer' if attempt['provider']=='bank' else 'UPI',utr,attempt['upi'],r['id'])).fetchone()
   audit(db,'Reference submitted',r['player'],utr+' · '+attempt['provider']+' · '+attempt['payment_id'])
- info=profile(r,c,db,d.get('method'))
+ info=profile(r,c,db,d.get('method'),d['payment_id'] if path=='/renew' else None)
+ if info.get('expires_at'):info['server_time']=time.time()
  db.commit()
  return site.reply(info)
 def record_payment(db,r,p):
@@ -203,11 +216,6 @@ def manage(db,path,d,c,check):
  check(r)
  pid=r['player']
  require(d.get('revision')==r['revision'],'This registration changed. Close it and refresh before saving.')
- if path in ('/api/manual-payment','/api/ground','/api/archive') and refunds.active(db,pid):
-  if path=='/api/manual-payment' or (path=='/api/ground' and r['ground_paid_at'] and not d['paid']):
-   require(False,'Payments with a refund record cannot be reversed.')
-  if path=='/api/archive' and d.get('archive'):
-   require(not refunds.summary(db,pid)['reserved'],'Resolve the open refund first.')
  if path!='/api/ground':
   require(not phonepe.pending(db,pid),'Reconcile the outstanding PhonePe payment before editing this registration.')
  if path=='/api/ground':ground_update(db,r,d)
