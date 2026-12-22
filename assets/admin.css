@@ -406,3 +406,7 @@ div[role=status]{position:fixed;bottom:22px;right:20px;color:white;padding:18px;
 #transfers button{margin:6px 0}
 
 .proofLink{display:inline-block;margin:10px 0;color:#755000;font-weight:800;text-decoration:underline;text-underline-offset:3px;font-size:14px}
+#record .deleteRow,#work button.deleteRow{display:inline-flex;background:#fff4f2;border:1px solid #efc7c3;color:#a32524;margin:5px 0 5px 6px}
+#work button.deleteRow{min-height:36px}
+#record .deleteRow:hover,#work button.deleteRow:hover,#purge button{background:#b52724;color:white;border-color:#b52724}
+#purge button{width:100%;margin-top:12px}

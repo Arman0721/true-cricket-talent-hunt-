@@ -132,6 +132,18 @@ def player_request(site,db,path,d,c):
  if not r or r['archived']:
   attempts[key]=failures+[now]
   return site.reply(dict(error='Player ID or mobile number not recognised.'),403)
+ if path=='/receipt':
+  require(r['payment']=='Verified','The receipt will be available after payment approval.')
+  import receipt
+  from pathlib import Path
+  order=db.execute("""select id from tcth_phonepe_orders where player=? and transaction_id=? and state='Approved'
+   union all select payment_id as id from tcth_live_payments where player=? and utr=? and state='Verified' limit 1""",
+   (r['player'],r['receipt'],r['player'],r['utr'])).fetchone()
+  logo=db.execute("select data from media where name='logo.svg'").fetchone()
+  db.commit()
+  image=logo['data'] if logo and bytes(logo['data'])[:4]==b'RIFF' else Path('brand.webp').read_bytes()
+  pdf=receipt.generate(r,account(r),c['trials'],order,image)
+  return site.reply(pdf,kind='application/pdf',filename=r['player']+'-receipt.pdf')
  if path=='/proof':
   require(r['payment']=='Under review','Refresh Payment Status before uploading.')
   pending=db.execute('''select payment_id from tcth_live_payments where player=? and
@@ -211,11 +223,35 @@ def record_payment(db,r,p):
             (payment,fee,method,reference,utr,payee,status,payment,r['id']))
  audit(db,'Manual payment update',r['player'],before+' → '+after)
 
+def delete_registration(db,r):
+ # Never reuse issued IDs or release a paid UTR. Keep financial records for
+ # reconciliation, including late callbacks and entries from retired providers.
+ pid=r['player']
+ db.execute('delete from tcth_submissions where player=?',(pid,))
+ keep=(r['payment'] in ('Verified','Under review') or r['ground_paid_at'] or
+       db.execute("""select 1 from tcth_phonepe_orders where player=?
+          union all select 1 from tcth_live_payments where player=? and utr is not null
+          union all select 1 from history where player=? and action in ('Verified','Manual payment update','Ground payment updated')
+          limit 1""",(pid,pid,pid)).fetchone())
+ if not keep and db.execute("select to_regclass('tcth_refunds') as old").fetchone()['old']:
+  keep=db.execute('select 1 from tcth_refunds where player=?',(pid,)).fetchone()
+ if keep:
+  db.execute("""update registrations set status='Deleted',archived=true,name='Deleted player',
+     phone='',email='',state='',trials='',role='',trial_result=null,attendance='{}',note='',shirt_at=null
+     where player=?""",(pid,))
+  db.execute("update tcth_live_payments set state='Superseded',updated=now() where player=? and state='Open'",(pid,))
+ else:
+  db.execute('delete from registrations where player=?',(pid,))
+ audit(db,'Registration deleted',pid,r['payment']+' · '+str(account(r)['received'])+' INR received')
+
 def manage(db,path,d,c,check):
  r=db.execute('select *,xmin::text as revision from registrations where id=? for update',(int(d['id']),)).fetchone()
- check(r)
+ require(r and r['status']!='Deleted','Registration no longer available.')
  pid=r['player']
  require(d.get('revision')==r['revision'],'This registration changed. Close it and refresh before saving.')
+ if path=='/api/delete':
+  require(d.get('player')==pid,'Confirm the registration ID.')
+  return delete_registration(db,r)
  if path!='/api/ground':
   require(not phonepe.pending(db,pid),'Reconcile the outstanding PhonePe payment before editing this registration.')
  if path=='/api/ground':ground_update(db,r,d)

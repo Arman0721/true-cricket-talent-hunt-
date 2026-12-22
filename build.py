@@ -47,6 +47,11 @@ def render(config):
  contacts=''.join(f'<a href="{prefix}{escape(info[k])}">{escape(info[k])}</a>' for k,prefix in [('phone','tel:'),('email','mailto:')] if info.get(k))
  contacts+=''.join(f'<a href="{escape(info[k])}" rel="noopener noreferrer" target="_blank">{k.title()} →</a>' for k in ('instagram','youtube') if info.get(k))
  if info.get('address'):contacts+='<address>'+escape(info['address'])+'</address>'
+ whatsapp=info.get('whatsapp','')
+ support=''
+ if whatsapp.isascii() and whatsapp.isdigit() and 8<=len(whatsapp)<=15:
+  support=Path('support.html').read_text().replace('NUMBER',whatsapp)
+  contacts+=f'<a href="https://wa.me/{whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp support ↗</a>'
  gallery_items=config.get('gallery',gallery_defaults)
  photos=[]
  for i,pic in enumerate(gallery_items,1):
@@ -72,7 +77,7 @@ def render(config):
   content=cms.layout_html(content,config.get('layouts',{}).get(url(key),{}))
   pages[url(key)]=(f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} | {site_title}</title><meta name="description" content="{title}. {desc}"><link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/brand.css"><link rel="stylesheet" href="/style.css"></head>
  <body data-version="{config['version']}" data-city="{city}" data-open="{int(accepting)}" data-delay="{info.get('delay',6.5)}" data-auto="{int(info.get('autoplay',True))}">{notice}<header id="home">{brand}<nav id="mainNav" aria-label="Main menu">{links}</nav><a class="mobileProfile" href="/status/">Player Status<br>&amp; Profile</a>{reg}<button id="menu" aria-controls="mainNav" aria-label="Menu" aria-expanded="false">☰</button></header><main>{content}</main>
- <footer class="siteFooter"><div class="footBrand">{brand}<p>{tagline}</p>{reg}</div><div class="footLinks"><b>Explore</b>{links}</div><div class="footCities"><b>Trial cities</b>{''.join(f'<a href="/trials/{c.lower().replace(" ","-")}/">{c}</a>' for c,*_ in cities)}</div><div class="footHelp"><b>Player support</b><a href="/guide/">Trial day guide</a><a href="/who-can-register/">Who can register?</a><a href="/mandatory-documents/">Mandatory documents</a><a href="/registration-policies/">Registration policy</a><a href="/refund-policy/">Refund policy</a><a href="/faq/">Help & FAQs</a>{other_links}{contacts}</div><div class="footLegal"><a href="/privacy/">Privacy policy</a><a href="/terms-and-conditions/">Terms &amp; conditions</a><a href="/disclaimer/">Disclaimer</a><a href="/policies/">All policies</a></div><div class="footBottom"><span>© {site_title}</span><a href="#home">Back to top ↑</a></div></footer>
+ {support}<footer class="siteFooter"><div class="footBrand">{brand}<p>{tagline}</p>{reg}</div><div class="footLinks"><b>Explore</b>{links}</div><div class="footCities"><b>Trial cities</b>{''.join(f'<a href="/trials/{c.lower().replace(" ","-")}/">{c}</a>' for c,*_ in cities)}</div><div class="footHelp"><b>Player support</b><a href="/guide/">Trial day guide</a><a href="/who-can-register/">Who can register?</a><a href="/mandatory-documents/">Mandatory documents</a><a href="/registration-policies/">Registration policy</a><a href="/refund-policy/">Refund policy</a><a href="/faq/">Help & FAQs</a>{other_links}{contacts}</div><div class="footLegal"><a href="/privacy/">Privacy policy</a><a href="/terms-and-conditions/">Terms &amp; conditions</a><a href="/disclaimer/">Disclaimer</a><a href="/policies/">All policies</a></div><div class="footBottom"><span>© {site_title}</span><a href="#home">Back to top ↑</a></div></footer>
  {dialogs.replace('src="app.js"','src="/app.js"')}''')
  def cards(items):
   return ''.join(f'<a href="/trials/{c.lower().replace(" ","-")}/" style="background-image:linear-gradient(transparent 25%,#090909f2),url(/{picture(c)}.webp)"><span>{s}</span><b>{c}</b><i>→</i></a>' for c,s,*_ in items)

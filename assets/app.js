@@ -381,8 +381,8 @@ if($('#lookup')){
    $('#refreshProfile').onclick=()=>{if(!hasDraft()||confirm('Clear your draft and refresh?'))view()}
    $('#leave').onclick=()=>{++sequence;clearTimeout(reviewTimer);try{sessionStorage.removeItem('trialProfile')}catch{};if(location.hash)location.replace('/status/');else location.reload()}
    const pay=$('#pay')
-   if(cancel)pay.textContent='Application cancelled. Do not pay.'
-   else if(paid)pay.innerHTML='<h3>✓ Registration successful</h3><p>Payment approved. Wait for your invitation before booking travel.</p>'+p.schedule.map(s=>line(s.city,[s.date,s.venue].filter(Boolean).join(' · ')||'To be announced')).join('')+'<button id="print">Print confirmation</button>'
+   if(cancel)pay.innerHTML='<p>Application cancelled. Do not pay.</p>'+(paid?'<button id="print">Download Receipt</button>':'')
+   else if(paid)pay.innerHTML='<h3>✓ Registration successful</h3><p>Payment approved. Wait for your invitation before booking travel.</p>'+p.schedule.map(s=>line(s.city,[s.date,s.venue].filter(Boolean).join(' · ')||'To be announced')).join('')+'<button id="print">Download Receipt</button>'
    else if(review){
     pay.innerHTML='<h3>Payment under review</h3><p>Do not pay again. Your status will update here.</p>'
     if(p.has_proof)pay.insertAdjacentHTML('beforeend','<p>✓ Screenshot attached</p>')
@@ -392,7 +392,24 @@ if($('#lookup')){
    else if(p.can_submit===false)pay.innerHTML='<p>Online payments are paused. Keep your registration ID and check Payment Status later. Do not transfer money to any other account.</p>'
    else manualPanel(pay,p)
    countdown(p)
-   if($('#print'))$('#print').onclick=()=>window.print()
+   if($('#print'))$('#print').onclick=async e=>{
+    const button=e.currentTarget
+    button.disabled=true
+    button.textContent='Preparing PDF…'
+    try{
+     const res=await fetch('/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(credentials)})
+     if(!res.ok)throw Error((await res.json()).error)
+     if(res.headers.get('Content-Type')!=='application/pdf')throw Error('Receipt unavailable. Please retry.')
+     const link=document.createElement('a')
+     link.href=URL.createObjectURL(await res.blob())
+     link.download=p.player+'-receipt.pdf'
+     document.body.append(link)
+     link.click()
+     link.remove()
+     setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+    }catch(err){msg.textContent=err.message;msg.scrollIntoView({block:'center'})}
+    finally{button.disabled=false;button.textContent='Download Receipt'}
+   }
    if(!watch)window.scrollTo(0,0)
   }catch(e){if(watch){reviewTimer=setTimeout(()=>view(null,true),10000);return}msg.textContent=e.message;msg.scrollIntoView({block:'center'})}
  }
@@ -457,7 +474,7 @@ if($('#lookup')){
      quick.dataset.state=cancelled?'Cancelled':info.payment
      quick.innerHTML=identity(info.name,info.trials.includes(',')?'Trial cities':'Trial city',info.trials)+
       line(info.token_fee?'Token · '+money(info.token_fee):info.payment_plan==='full'?'Full · '+money(info.fee):'Payment status',info.payment)+line('Registration',info.registration)+verification(info)+tokenDetails(info)+'<p>'+safe(cancelled?'Registration cancelled. Do not pay.':info.payment_plan!=='legacy'&&info.payment==='Approved'?(info.ground==='Due'?'Token approved. Pay '+money(info.fee)+' at the ground. ':'Payment complete. ')+(info.shirt==='Eligible'?'Show your TCTH ID to collect your free T-shirt.':'Free T-shirt collected.'):actions[info.payment])+'</p>'
-     const receipt=info.payment==='Approved'&&info.received>0
+     const receipt=info.payment==='Approved'
      if(receipt||(!cancelled&&['Unpaid','Declined','Pending','Failed'].includes(info.payment))){
       quick.insertAdjacentHTML('beforeend','<details><summary>'+(receipt?'View receipt':info.payment==='Pending'?'View or resume payment':'Continue to payment')+'</summary><form id="resume"><label>Confirm your registered mobile number<input name="phone" type="tel" pattern="[6-9][0-9]{9}" maxlength="10" required></label><button>'+(receipt?'View receipt':'Open payment')+' →</button></form></details>')
       $('#resume').onsubmit=e=>{
@@ -487,7 +504,7 @@ if($('#lookup')){
 
 // Keep the public view in sync without discarding a registration or UTR.
 async function syncPage(){
- if(document.hidden||$('#screenshot')?.files?.length||signup.open||$('#viewer').open||$('#resume input')?.value||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
+ if(document.hidden||$('#waPanel')?.hidden===false||$('#screenshot')?.files?.length||signup.open||$('#viewer').open||$('#resume input')?.value||$('#proof input')?.value||(!$('.lookup')?.hidden&&[...document.querySelectorAll('#lookup input')].some(el=>el.value))||$('#search')?.value)return
  try{
   const res=await fetch('/revision')
   if(res.ok&&String((await res.json()).version)!==document.body.dataset.version)location.reload()
@@ -496,3 +513,38 @@ async function syncPage(){
 setInterval(syncPage,15000)
 document.addEventListener('visibilitychange',syncPage)
 if('BroadcastChannel' in window)new BroadcastChannel('tcth-live').onmessage=syncPage
+
+if($('#waToggle')){
+ const toggleChat=$('#waToggle'),panel=$('#waPanel'),message=$('#waText'),chat=$('#waChat')
+ const destination=chat.href
+ function openChat(open){
+  panel.hidden=!open
+  toggleChat.setAttribute('aria-expanded',String(open))
+  if(open)$('#waClose').focus({preventScroll:true})
+  else toggleChat.focus({preventScroll:true})
+ }
+ toggleChat.onclick=()=>openChat(panel.hidden)
+ $('#waClose').onclick=()=>openChat(false)
+ document.addEventListener('keydown',e=>{if(!panel.hidden&&e.key==='Escape')openChat(false)})
+ document.addEventListener('click',e=>{if(!panel.hidden&&!e.target.closest('.waSupport'))openChat(false)})
+ const answers=[
+  ['Choose a trial city and playing role, then use Register Now.','See trial cities','/trials/'],
+  ['Enter your registration ID to check payment. After approval, confirm your mobile number to download the receipt.','Check payment','/status/'],
+  ['Use your registered mobile number to see published trial results.','Check results','/status/#result']
+ ]
+ let draft=''
+ $('.waTopics').querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{
+  const [text,label,url]=answers[i],link=document.createElement('a')
+  link.href=url
+  link.textContent=label+' →'
+  $('#waAnswer').replaceChildren(text+' ',link)
+  $('#waAnswer').hidden=false
+  if(!message.value.trim()||message.value===draft){
+   draft='Hi TCTH, I need help with '+button.textContent.toLowerCase()+'.'
+   message.value=draft
+  }
+  message.oninput()
+ })
+ message.oninput=()=>{chat.href=destination+'?text='+encodeURIComponent(message.value.trim()||'Hi TCTH, I have a question about cricket trials.')}
+ message.oninput()
+}

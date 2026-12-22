@@ -1,0 +1,15 @@
+<div class="waSupport">
+<button id="waToggle" type="button" aria-label="WhatsApp player support" aria-controls="waPanel" aria-expanded="false">
+<svg viewBox="0 0 32 32" width="29" height="29" aria-hidden="true" fill="none"><path d="M5.2 23.1a13 13 0 1 1 4.5 4.3l-7 2 2.5-6.3Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path fill="currentColor" d="M11 8.3c.8-.1 1.2 0 1.5.8l1.5 3.4c.3.7-.5 1.5-1.3 2.4-.3.4 0 .9.3 1.3 1.2 1.9 2.8 3.2 4.9 4 .5.2.8.1 1.1-.3l1.6-2c.4-.5.8-.3 1.3-.1l3.1 1.5c.5.3.6.6.5 1.2-.3 2.9-3.2 4.1-5.6 3.6-5.6-1.2-10-5.4-11.8-10.2-.6-2 0-4 1.4-5.1.5-.5.9-.5 1.5-.5Z"/></svg>
+<span>WhatsApp</span></button>
+<section id="waPanel" hidden aria-label="Player support">
+<div class="waHeader"><img src="/logo.svg" alt=""><div><b>TCTH Player Support</b><small>WhatsApp chat</small></div><button type="button" aria-label="Close chat" id="waClose">×</button></div>
+<div class="waContent">
+<div class="waReply">Hi! How can we help with your cricket trial?</div>
+<div class="waTopics"><button type="button">Registration</button><button type="button">Payment</button><button type="button">Results</button></div>
+<div id="waAnswer" class="waReply" role="status" hidden></div>
+<label for="waText">Message for our team</label>
+<textarea id="waText" rows="3" maxlength="500" placeholder="Write your question…"></textarea>
+<small>Send your message in WhatsApp. Never share a PIN, OTP or password.</small>
+<a id="waChat" href="https://wa.me/NUMBER" target="_blank" rel="noopener noreferrer">Continue to WhatsApp <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9" fill="none" stroke="currentColor" stroke-width="2"/></svg></a>
+</div></section></div>

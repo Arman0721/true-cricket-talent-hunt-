@@ -114,10 +114,11 @@ class Site(SimpleHTTPRequestHandler):
   self.send_header('X-Content-Type-Options','nosniff')
   self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
   super().end_headers()
- def reply(self,obj,code=200,kind='application/json',cookie=None):
+ def reply(self,obj,code=200,kind='application/json',cookie=None,filename=None):
   data=obj if isinstance(obj,bytes) else (json.dumps(obj,default=str) if kind=='application/json' else obj).encode()
   self.send_response(code)
   self.send_header('Content-Type',kind)
+  if filename:self.send_header('Content-Disposition','attachment; filename="'+re.sub('[^A-Za-z0-9.-]','',filename)+'"')
   # Keep large admin rosters within the serverless response size limit.
   if kind=='application/json' and len(data)>128000:
    self.send_header('Vary','Accept-Encoding')
@@ -235,7 +236,7 @@ class Site(SimpleHTTPRequestHandler):
     if not post:
      if not path.startswith('/api/'):return self.public_page(path,c,db)
     if post and path in ('/payment-status','/trial-result'):return quick_status(self,db,d,path=='/trial-result')
-    if post and path in ('/profile','/payment','/proof','/renew'):return player_request(self,db,path,d,c)
+    if post and path in ('/profile','/receipt','/payment','/proof','/renew'):return player_request(self,db,path,d,c)
     jar=SimpleCookie(self.headers.get('Cookie',''))
     token=jar['tcth'].value if 'tcth' in jar else ''
     if post and path in ('/register','/api/add-player'):
@@ -311,12 +312,9 @@ class Site(SimpleHTTPRequestHandler):
     elif path in ('/api/player','/api/verify','/api/archive','/api/edit','/api/manual-payment','/api/ground'):
      manage(db,path,d,c,check)
     elif path=='/api/delete':
-     check(secrets.compare_digest(digest(d['password'],row['salt']),row['secret']))
-     cms.require(not db.execute('select 1 from tcth_phonepe_orders where player=?',(d['player'],)).fetchone(),'Keep registrations with PhonePe orders archived for reconciliation.')
-     deleted=db.execute("delete from registrations where archived and player=? and payment in ('Unpaid','Rejected') returning player",(d['player'],)).fetchone()
-     check(deleted)
-     db.execute("delete from history where player=?",(d['player'],))
-     audit(db,'Archived unpaid application deleted')
+     cms.require(isinstance(d.get('password'),str) and 0<len(d['password'])<=1024 and
+                 secrets.compare_digest(digest(d['password'],row['salt']),row['secret']),'Incorrect admin password.')
+     manage(db,path,d,c,check)
     elif path=='/api/grading':results.save_rules(db,c,d)
     elif path=='/api/results':results.save_results(db,c,d)
     elif path=='/api/attendance':results.attendance(db,d)

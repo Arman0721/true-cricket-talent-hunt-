@@ -18,7 +18,7 @@ def defaults(c):
  c.setdefault('layouts',{})
  c.setdefault('library',[])
  site=c.setdefault('info',{'email':'','phone':''})
- for k,v in dict(title='True Cricket Talent Hunt',tagline='Cricket trials across India',description='Explore cricket trials, player registration and selection guidance with True Cricket Talent Hunt.',notice='',address='',instagram='',youtube='',registration=True,delay=6.5,autoplay=True).items():
+ for k,v in dict(title='True Cricket Talent Hunt',tagline='Cricket trials across India',description='Explore cricket trials, player registration and selection guidance with True Cricket Talent Hunt.',notice='',address='',whatsapp='',instagram='',youtube='',registration=True,delay=6.5,autoplay=True).items():
   site.setdefault(k,v)
  m=c['merchant']
  c.setdefault('accounts',[dict(vendor=m['name'],name=m['name'],upi=m['upi'],qr='')])
@@ -79,6 +79,13 @@ def gateway(db,c,d):
 
 def validate(db,c):
  info=c['info']
+ number=re.sub(r'[\s()-]','',text(info.get('whatsapp',''),24))
+ if re.fullmatch('[6-9][0-9]{9}',number):number='91'+number
+ number=number.removeprefix('+')
+ require(not number or re.fullmatch('[1-9][0-9]{7,14}',number) and
+         (not number.startswith('91') or re.fullmatch('91[6-9][0-9]{9}',number)),
+         'Enter a 10-digit Indian WhatsApp number or include the country code.')
+ info['whatsapp']=number
  for k,limit in [('title',80),('tagline',120),('description',300),('notice',240),('address',200)]:
   info[k]=text(info[k],limit,k=='title')
  for k in ('instagram','youtube'):

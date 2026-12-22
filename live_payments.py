@@ -198,7 +198,7 @@ def dashboard_rows(db):
        where player=r.player and utr=r.utr and state=r.payment order by updated desc limit 1
       ) p on true left join tcth_phonepe_orders a on a.player=r.player and a.transaction_id=r.receipt
         and r.payment_method='PhonePe'
-order by r.id desc""")
+where r.status is distinct from 'Deleted' order by r.id desc""")
 
 
 def staff_view(db, config):

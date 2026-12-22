@@ -55,7 +55,11 @@ The player guides at /policies/ cover the minimum age of 12, registration by gua
 
 A player gets a unique ID before payment. Look up existing player IDs under Registrations. A reference is a claim, not proof of credit. Use Payments to match the recipient, exact credited amount and 12-digit UTR against a successful entry in the receiving bank's own records. Never approve based on a screenshot alone. Use Decline for a mismatch. Approve and Decline act immediately. The submitted UTR is visible in the authenticated administrator panel only. Only approval completes a paid registration. Setting a fee to zero makes that role free. Manual review does not initiate transfers or refunds. Verify the configured receiving UPI ID and display name before accepting funds.
 
-Pending reviews cannot be archived. Archived profiles are disabled and can be restored. Only archived unpaid or rejected applications permit permanent deletion with password confirmation. Past backups expire separately.
+Pending reviews cannot be archived. Archived profiles are disabled and can be restored. Delete is available for every registration in Registrations and Archive. Confirm with the current administrator password. The server checks the record version, revokes status and receipt access, removes attendance and results and reserves the old player ID. Financial records, proofs and audit history are retained. Linked registrations are anonymised and cannot be restored. Review incoming payments before deleting. Past backups expire separately.
+
+After payment approval, use Payment Status, enter the registration ID, open View receipt, confirm the registered mobile number and choose Download Receipt. The PDF is generated on demand with the current registration, payment, schedule and ground fee details. Receipt data is private and excluded from the public ID lookup.
+
+Site settings → Player support controls WhatsApp. Set a ten-digit Indian mobile number or an international number with country code. Leave the field blank to hide the widget. Quick answers run locally. The player chooses whether to open WhatsApp and send a message to the support team.
 
 
 ## Website controls

@@ -23,7 +23,9 @@ const paths=[
 ]
 const icon=i=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg>'
 let dashboardRequest=0
-let data,c,tab=location.hash==='#upi'?3:location.hash==='#payments'?2:0,page='/',timer,dirty=false,busy=false
+const linkedTab=()=>({'#registrations':1,'#settings':13,'#upi':3,'#payments':2})[location.hash]??0
+window.addEventListener('hashchange',()=>{if(data)navigate(linkedTab())})
+let data,c,tab=linkedTab(),page='/',timer,dirty=false,busy=false
 const updates='BroadcastChannel' in window?new BroadcastChannel('tcth-live'):null
 const refreshLogo=()=>document.querySelectorAll('.brand img,.accessLogo').forEach(i=>i.src='/logo.svg?v='+c.version)
 function toggleMenu(open){
@@ -134,7 +136,7 @@ $('#login form').onsubmit=async e=>{
  btn.disabled=true
  try{
  await request('login',Object.fromEntries(new FormData(e.target)))
- e.target.reset();if(location.hash==='#upi')tab=3;else if(location.hash==='#payments')tab=2;await load()
+ e.target.reset();tab=linkedTab();await load()
  }catch(error){
   if(error.status!==503)toast(error.message)
  }finally{btn.disabled=!$('#loginIssue').hidden}
@@ -227,11 +229,11 @@ function players(){
   list=list.filter(r=>r.payment!=='Under review')
   if(!list.length)return
  }else area.replaceChildren()
- const tableHTML='<table><thead><tr><th>Player</th><th>Online status</th><th>Fees</th><th>Manage</th><th>Free T-shirt</th><th>Trial cities</th><th>Role</th><th>Mobile</th><th>Status</th><th>Reference</th><th>Submitted (UTC)</th></tr></thead><tbody>'+list.map(r=>'<tr><td><b>'+esc(r.name)+'</b><br><small>'+r.player+' · '+esc(r.source)+'</small></td><td>'+badge(r.payment)+'</td><td>'+amountSummary(r)+'</td><td><button data-id="'+r.id+'">'+(r.payment==='Under review'?'Review payment':r.archived?'Details':'Edit')+'</button></td>'+[r.shirt,r.trials,r.role,r.phone,r.status,r.utr||r.receipt||'—',r.created.slice(0,16)].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!list.length?'<p>No matching applications.</p>':'')
+ const tableHTML='<table><thead><tr><th>Player</th><th>Online status</th><th>Fees</th><th>Manage</th><th>Free T-shirt</th><th>Trial cities</th><th>Role</th><th>Mobile</th><th>Status</th><th>Reference</th><th>Submitted (UTC)</th></tr></thead><tbody>'+list.map(r=>'<tr><td><b>'+esc(r.name)+'</b><br><small>'+r.player+' · '+esc(r.source)+'</small></td><td>'+badge(r.payment)+'</td><td>'+amountSummary(r)+'</td><td><button data-id="'+r.id+'">'+(r.payment==='Under review'?'Review payment':r.archived?'Details':'Edit')+'</button>'+([1,8].includes(tab)?'<button class="danger deleteRow" data-delete="'+r.id+'" aria-label="Delete '+esc(r.player)+'">Delete</button>':'')+'</td>'+[r.shirt,r.trials,r.role,r.phone,r.status,r.utr||r.receipt||'—',r.created.slice(0,16)].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!list.length?'<p>No matching applications.</p>':'')
  area.insertAdjacentHTML('beforeend',tableHTML)
  work.querySelectorAll('tbody [data-id]').forEach((b,i)=>{
   b.setAttribute('aria-label',b.textContent+' · '+list[i].player)
-  b.closest('tr').onclick=()=>record(list[i])
+  b.closest('tr').onclick=e=>e.target.closest('[data-delete]')?deleteRegistration(list[i]):record(list[i])
  })
  }
  for(const opt of $('#filterPay').options){opt.value=opt.text;opt.text=paymentLabel(opt.value)}
@@ -327,6 +329,31 @@ function paymentEditor(r){
  '</select></label>'+input('fee',r.token_fee?'Ground fee (₹)':'Fee (₹)',r.fee,'number','min="0" max="999999" required '+(r.ground_paid_at?'readonly':''))+'</div>'+methodFields(r)+
  '<p>Approve after verifying '+currency(r.online)+'. Receipt details stay private to admins.</p><button>Save payment</button></form>'
 }
+function deleteRegistration(r){
+ const dlg=$('#record')
+ dlg.innerHTML='<button class="close">Cancel</button><h2>Delete registration?</h2>'+
+  '<div class="recordSummary"><b>'+esc(r.name)+'</b> · '+esc(r.player)+'<br>'+esc(r.role)+' · '+esc(r.trials)+'<br>'+badge(r.payment)+' '+currency(r.received)+' received</div>'+
+  '<p>This permanently removes the player profile, trial results, attendance and receipt access. Payment records and the activity log are retained. This cannot be undone.</p>'+
+  (r.payment==='Under review'?'<p class="red">This payment is still under review. Check the bank reference before deleting.</p>':'')+
+  '<form id="purge">'+input('password','Confirm admin password','','password','required autocomplete="current-password"')+
+  '<p id="recordError" role="alert"></p><button type="submit">Delete permanently</button></form>'
+ dlg.querySelector('.close').onclick=()=>dlg.close()
+ const f=$('#purge')
+ f.onsubmit=async e=>{
+  e.preventDefault()
+  const button=f.querySelector('button')
+  button.disabled=true
+  try{
+   await request('delete',{id:r.id,revision:r.revision,player:r.player,password:f.elements.password.value})
+   dlg.close()
+   await load()
+   toast('Deleted '+r.player)
+  }catch(err){if(f.isConnected){f.reset();f.querySelector('#recordError').textContent=err.message}else toast(err.message)}
+  finally{button.disabled=false}
+ }
+ if(!dlg.open)dlg.showModal()
+ dlg.scrollTop=0
+}
 function record(r){
  const dlg=$('#record'),review=r.payment==='Under review',id=r.id
  dlg.innerHTML='<button class="close">Close</button><small>'+esc(r.player)+' · '+esc(r.source)+'</small><h2>'+esc(r.name)+'</h2>'+
@@ -379,12 +406,9 @@ function record(r){
  dlg.insertAdjacentHTML('beforeend','<button id="archive" class="secondary">'+(r.archived?'Restore player':'Move to archive')+'</button>')
  $('#archive').onclick=()=>{if(confirm(r.archived?'Restore profile access?':'Remove this player from active records and block profile access?'))change('archive',{archive:!r.archived})}
  }
- if(r.archived&&['Unpaid','Rejected'].includes(r.payment)){
- dlg.insertAdjacentHTML('beforeend','<details><summary>Delete unpaid application</summary><form id="purge">'+input('password','Confirm admin password','','password','required')+'<button>Delete permanently</button></form></details>')
- $('#purge').onsubmit=e=>{
- e.preventDefault()
- if(confirm('Permanently delete this application and its history from active storage? Backups expire separately.'))change('delete',{player:r.player,password:e.target.elements.password.value})
- }
+ if([1,8].includes(tab)){
+  dlg.insertAdjacentHTML('beforeend','<button id="deleteRegistration" class="deleteRow">Delete registration</button>')
+  $('#deleteRegistration').onclick=()=>deleteRegistration(r)
  }
  dlg.insertAdjacentHTML('beforeend','<p id="recordError" role="alert"></p>')
  dlg.querySelector('.close').onclick=()=>dlg.close()
@@ -683,7 +707,7 @@ function questions(){
 }
 function siteInfo(){
  const s=c.info
- work.innerHTML='<form id="settings"><h2>Site identity</h2><p>Browser titles, search descriptions and footer content.</p><div class="cols">'+input('title','Website name',s.title,'text','required maxlength="80"')+field('tagline','Footer tagline',s.tagline,120)+'</div>'+big('description','Search description',s.description,300)+field('notice','Announcement above navigation (optional)',s.notice,240)+'<h2>Player support</h2><div class="cols">'+input('phone','Contact number',s.phone,'tel','maxlength="20"')+input('email','Support email',s.email,'email','maxlength="160"')+input('instagram','Instagram URL',s.instagram,'url','placeholder="https://"')+input('youtube','YouTube URL',s.youtube,'url','placeholder="https://"')+'</div>'+field('address','Address',s.address,200)+'<h2>Registration & carousel</h2><label><input type="checkbox" name="registration" '+(s.registration?'checked':'')+'> Accept public registrations</label><label><input type="checkbox" name="autoplay" '+(s.autoplay?'checked':'')+'> Automatically play homepage slides</label>'+input('delay','Seconds between slides',s.delay,'number','min="3" max="30" step="0.5" required')+'<button>Save site settings</button></form>'
+ work.innerHTML='<form id="settings"><h2>Site identity</h2><p>Browser titles, search descriptions and footer content.</p><div class="cols">'+input('title','Website name',s.title,'text','required maxlength="80"')+field('tagline','Footer tagline',s.tagline,120)+'</div>'+big('description','Search description',s.description,300)+field('notice','Announcement above navigation (optional)',s.notice,240)+'<h2>Player support</h2>'+input('whatsapp','WhatsApp chat number',s.whatsapp,'tel','maxlength="24" placeholder="+91 …"')+'<small>Enter a 10-digit Indian mobile number or include the country code. Leave blank to hide WhatsApp on all pages.</small><div class="cols">'+input('phone','Contact number',s.phone,'tel','maxlength="20"')+input('email','Support email',s.email,'email','maxlength="160"')+input('instagram','Instagram URL',s.instagram,'url','placeholder="https://"')+input('youtube','YouTube URL',s.youtube,'url','placeholder="https://"')+'</div>'+field('address','Address',s.address,200)+'<h2>Registration & carousel</h2><label><input type="checkbox" name="registration" '+(s.registration?'checked':'')+'> Accept public registrations</label><label><input type="checkbox" name="autoplay" '+(s.autoplay?'checked':'')+'> Automatically play homepage slides</label>'+input('delay','Seconds between slides',s.delay,'number','min="3" max="30" step="0.5" required')+'<button>Save site settings</button></form>'
  $('#settings').onsubmit=e=>{
  e.preventDefault()
  const f=e.target

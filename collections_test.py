@@ -1,5 +1,5 @@
 """End-to-end manual transfers, screenshot privacy, expiry and gateway recovery, offline."""
-import os,base64,io
+import os,base64,io,shutil,subprocess
 from smoke_test import run
 
 
@@ -64,9 +64,30 @@ def exercise(base,password):
         admin.wait_for_selector("#removeBank")
         fits(admin)
         assert ledger()["bank"]
+        info=dashboard()["config"]
+        post("/api/config",dict(version=info["version"],info=dict(info["info"],whatsapp="invalid")),400,True)
+        admin.goto(base+"/admin/#settings")
+        admin.wait_for_selector("#settings")
+        admin.fill("#settings [name=whatsapp]","9000000000")
+        with admin.expect_response(base+"/api/config") as saved:
+            admin.click("#settings button")
+        assert saved.value.ok
+        player.goto(base+"/trials/jaipur/")
+        player.click("#waToggle")
+        player.click(".waTopics button:nth-child(2)")
+        assert player.locator("#waAnswer a").get_attribute("href")=="/status/"
+        player.fill("#waText","Jaipur & Agra?")
+        assert player.locator("#waChat").get_attribute("href")=="https://wa.me/919000000000?text=Jaipur%20%26%20Agra%3F"
+        fits(player)
+        if os.getenv("CHECKOUT_SHOTS"):
+            player.screenshot(path="/tmp/tcth-chat.png")
+        player.keyboard.press("Escape")
+        assert player.is_hidden("#waPanel")
+        print("WhatsApp admin settings, local answers and encoded message passed")
         r=post("/register",dict(name="Local sample",role="Bowler",fee=999,payment_plan="partial",
                 state="Rajasthan",trials=["Jaipur"],email="",phone="9000000000"))
         credentials=dict(r,phone="9000000000")
+        post("/receipt",credentials,400)
         assert "bank" not in post("/payment-status",r)
         player.goto(base+"/status/")
         player.fill("#lookup [name=player]",r["player"])
@@ -130,10 +151,26 @@ def exercise(base,password):
         admin.get_by_role("button",name="Approve",exact=True).click()
         admin.get_by_text("Approved",exact=True).last.wait_for()
         player.wait_for_selector("#print")
+        post("/receipt",dict(credentials,phone="9999999999"),403)
+        def receipt():
+            with player.expect_download() as download:
+                player.get_by_role("button",name="Download Receipt",exact=True).click()
+            f=download.value
+            assert f.suggested_filename==r["player"]+"-receipt.pdf"
+            assert f.path().read_bytes().startswith(b"%PDF")
+            if shutil.which("pdftotext"):
+                text=subprocess.check_output(["pdftotext",str(f.path()),"-"]).decode()
+                assert all(x in text for x in [r["player"],"Jaipur","Bowler","199","Local sample","1,198"])
+                return text
+        first=receipt()
+        if first:assert "Due" in first and "CARD-01" not in first
         assert post("/payment-status",r)["received"]==199
         entry=dashboard()["players"][0]
         post("/api/ground",dict(id=entry["id"],revision=entry["revision"],paid=True,issued=True,
              method="Card",reference="CARD-01"),staff=True)
+        second=receipt()
+        if second:assert "CARD-01" in second and "Collected" in second
+        print("PDF download after approval, mobile check, token and ground receipt passed")
         assert ledger()["totals"]==dict(collected=1198)
         assert any(row["provider"]=="ground" for row in ledger()["rows"])
         another=post("/register",dict(name="Late sample",role="Bowler",fee=999,payment_plan="full",
@@ -156,6 +193,34 @@ def exercise(base,password):
         admin.wait_for_selector(".paymentItem .proofLink")
         assert not errors,errors
         print("Mobile bank transfer, ground fee, admin-only screenshot, invalid images, ownership, late UTR and attachment passed")
+        admin.goto(base+"/admin/#registrations")
+        admin.wait_for_selector("[data-delete]")
+        admin.click(f'[data-delete="{entry["id"]}"]')
+        admin.fill("#purge input","wrong-password")
+        admin.click("#purge button")
+        admin.wait_for_selector("#recordError:not(:empty)")
+        assert len(dashboard()["players"])==2
+        post("/api/delete",{},401)
+        post("/api/delete",dict(id=entry["id"],player=entry["player"],revision=entry["revision"],password=password),400,True)
+        if os.getenv("CHECKOUT_SHOTS"):
+            admin.screenshot(path="/tmp/tcth-delete.png")
+        admin.fill("#purge input",password)
+        admin.click("#purge button")
+        admin.wait_for_selector(f'[data-delete="{entry["id"]}"]',state="detached")
+        assert len(dashboard()["players"])==1 and ledger()["totals"]["collected"]==1198
+        post("/receipt",credentials,403)
+        post("/payment-status",r,404)
+        with database.connect() as db:
+            row=db.execute("select * from registrations where id=%s",(entry["id"],)).fetchone()
+            assert not row["phone"] and row["status"]=="Deleted" and row["archived"]
+        pending=dashboard()["players"][0]
+        post("/api/delete",dict(id=pending["id"],player=pending["player"],revision=pending["revision"],password=password),staff=True)
+        free=post("/register",dict(name="Unpaid",role="Bowler",fee=999,payment_plan="full",
+                state="Rajasthan",trials=["Jaipur"],email="",phone="9000000001"))
+        unpaid=dashboard()["players"][0]
+        post("/api/delete",dict(id=unpaid["id"],player=free["player"],revision=unpaid["revision"],password=password),staff=True)
+        assert not dashboard()["players"] and not errors,errors
+        print("Admin-only deletion, password and stale revision checks, receipt revocation and financial retention passed")
         browser.close()
 
 
